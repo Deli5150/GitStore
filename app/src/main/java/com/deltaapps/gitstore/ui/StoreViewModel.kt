@@ -1115,6 +1115,11 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     fun notificationsBlocked(): Boolean =
         prefs.notifyUpdates && !UpdateNotifier.canNotify(getApplication())
 
+    /** Once, after the welcome screen: ask so Delta Apps updates can be announced. */
+    fun maybeAskForNotifications() {
+        if (prefs.notifyUpdates && !prefs.askedNotifications) askForNotifications()
+    }
+
     private fun askForNotifications() {
         if (!UpdateNotifier.canNotify(getApplication())) _events.tryEmit(UiEvent.RequestNotifications)
     }

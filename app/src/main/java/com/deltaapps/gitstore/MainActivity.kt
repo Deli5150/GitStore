@@ -216,6 +216,11 @@ private fun StoreRoot(vm: StoreViewModel) {
     vm.home.collectAsState().value
     vm.following.collectAsState().value
 
+    LaunchedEffect(Unit) {
+        delay(1500) // let the store appear first
+        vm.maybeAskForNotifications()
+    }
+
     // Tapped an update notification: open that app's page.
     val openRequest by vm.openRequest.collectAsState()
     LaunchedEffect(openRequest) {

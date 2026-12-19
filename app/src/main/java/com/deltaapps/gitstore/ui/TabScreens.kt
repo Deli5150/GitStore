@@ -184,7 +184,7 @@ fun SettingsScreen(vm: StoreViewModel, contentPadding: PaddingValues) {
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Followed app updates", color = c.label, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    Text("App updates", color = c.label, fontSize = 17.sp, modifier = Modifier.weight(1f))
                     Switch(
                         checked = notify,
                         onCheckedChange = { notify = it; vm.setNotifyUpdates(it) },
@@ -204,7 +204,7 @@ fun SettingsScreen(vm: StoreViewModel, contentPadding: PaddingValues) {
             }
             GroupFooter(
                 if (blocked) "Android is blocking GitStore's notifications. Allow them to hear about new releases."
-                else "Get a notification when an app you follow publishes a new release. GitStore checks about every 30 minutes.",
+                else "Get a notification when one of the Delta Apps or an app you follow publishes a new release. GitStore checks about every 30 minutes.",
             )
         }
 

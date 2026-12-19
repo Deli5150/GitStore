@@ -51,7 +51,7 @@ object UpdateNotifier {
     fun createChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(CHANNEL, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
-            .apply { description = "New releases of apps you follow" }
+            .apply { description = "New releases of Delta Apps and apps you follow" }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -67,14 +67,25 @@ object UpdateNotifier {
             ?: withApk.firstOrNull()
     }
 
-    /** Checks every followed app; returns how many notifications were posted. */
+    /** The store as last shown in the app (no network needed). */
+    private fun snapshot(context: Context, app: GitStoreApp): Snapshot? = runCatching {
+        val file = java.io.File(context.filesDir, "snapshot.json")
+        if (file.exists()) app.github.json.decodeFromString<Snapshot>(file.readText()) else null
+    }.getOrNull()
+
+    /** Checks the Delta Apps and every followed app; returns how many notifications were posted. */
     suspend fun check(context: Context): Int {
         val app = context.applicationContext as GitStoreApp
         val prefs = app.prefs
         val github = app.github
         if (!prefs.notifyUpdates) return 0
+        val snap = snapshot(context, app)
+        // The owner's apps as listed on the Delta Apps tab (GitStore itself is never listed).
+        val ownerApps = snap?.takeIf { it.owner.equals(prefs.owner, true) }?.home.orEmpty().map { it.repo.fullName }
+        val keys = (ownerApps + prefs.followed).filterNot { it.equals(SELF_REPO, true) }.distinctBy { it.lowercase() }
+        val titles = snap?.extras.orEmpty().mapValues { it.value.title }
         var posted = 0
-        for (key in prefs.followed) {
+        for (key in keys) {
             try {
                 val entries = github.feed("https://github.com/$key/releases.atom")?.let(Feeds::entries) ?: continue
                 val sig = Feeds.signature(entries)
@@ -83,7 +94,8 @@ object UpdateNotifier {
                 val latest = latestWithApk(github.releases(key, force = true), prefs.includePrereleases)
                 if (latest != null) {
                     if (seenTag != null && seenTag != latest.tag && Versions.compare(latest.tag, seenTag) >= 0) {
-                        if (notify(context, key, latest)) posted++
+                        val name = titles[key] ?: prettifyName(key.substringAfter('/'))
+                        if (notify(context, key, name, latest)) posted++
                     }
                     prefs.setNotifiedTag(key, latest.tag)
                 }
@@ -97,9 +109,8 @@ object UpdateNotifier {
         return posted
     }
 
-    private fun notify(context: Context, key: String, release: GhRelease): Boolean {
+    private fun notify(context: Context, key: String, name: String, release: GhRelease): Boolean {
         if (!canNotify(context)) return false
-        val name = prettifyName(key.substringAfter('/'))
         val version = release.tag.trim().removePrefix("v").removePrefix("V")
         val open = Intent(context, MainActivity::class.java)
             .putExtra(EXTRA_OPEN_APP, key)
