@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- bag handle -->
+    <path android:pathData="M44,45 C44,33 64,33 64,45"
+        android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <!-- bag body -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M36,43 H72 A3,3 0 0 1 75,45.8 L77.5,77 A5,5 0 0 1 72.5,82.5 H35.5 A5,5 0 0 1 30.5,77 L33,45.8 A3,3 0 0 1 36,43 Z" />
+    <!-- git branch -->
+    <path android:pathData="M47,54 V72" android:strokeColor="#FF3B6CF6"
+        android:strokeWidth="3.2" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M61,60 C61,67 51,65 47.5,70" android:strokeColor="#FF3B6CF6"
+        android:strokeWidth="3.2" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:fillColor="#FF3B6CF6"
+        android:pathData="M47,54 m-3.8,0 a3.8,3.8 0 1,0 7.6,0 a3.8,3.8 0 1,0 -7.6,0" />
+    <path android:fillColor="#FF3B6CF6"
+        android:pathData="M47,73 m-3.8,0 a3.8,3.8 0 1,0 7.6,0 a3.8,3.8 0 1,0 -7.6,0" />
+    <path android:fillColor="#FF3B6CF6"
+        android:pathData="M61,57 m-3.8,0 a3.8,3.8 0 1,0 7.6,0 a3.8,3.8 0 1,0 -7.6,0" />
+</vector>

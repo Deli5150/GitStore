@@ -1,0 +1,28 @@
+# GitStore
+
+An App Store–style Android app for installing APKs straight from GitHub releases.
+
+- **News**: the latest releases of the Delta Apps (the store owner's repos), with release notes.
+- **Delta Apps**: every repo by the store owner (default `Deli5150`, changeable in Settings) that has an APK in its releases. A toggle at the top switches to **Following**: apps from any GitHub repo you follow.
+- **Search** (magnifier on the Delta Apps tab): search GitHub, paste `owner/repo` or a link, or enter a username to follow all of their apps.
+- **App page**: icon, name, GET/OPEN/UPDATE, an info strip (stars, downloads, developer, version, size, language, forks, updated), What's New, Version History (install any older APK), README screenshots, About, and Information.
+
+Icons and screenshots come from each repo's README (images named or captioned "icon"/"logo" become the icon), falling back to launcher icons found in the repo tree.
+
+## Updates
+GitStore checks this repo's releases each time it opens. When a newer version is out, a **GitStore Update** banner appears on the News tab, and Settings → GitStore Updates has Check for Updates and a Beta updates switch. Updates install through Android's installer. They are signed with the same key, so your data is kept.
+
+## GitHub rate limits
+Without a token GitHub allows 60 API requests an hour per IP. GitStore keeps responses fresh locally (10 min for releases, 6 h for READMEs and file trees), reads READMEs from raw.githubusercontent.com (free), and saves a snapshot so the store opens instantly and keeps working when limited. Pull to refresh forces a recheck. Add a personal access token (no scopes needed) in Settings for 5,000/hour.
+
+## Build
+```sh
+JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew assembleDebug
+```
+Release builds are minified. They are signed with `GITSTORE_RELEASE_*` from `~/.gradle/gradle.properties` if set, otherwise with the debug key.
+
+## Releasing
+1. Bump `versionCode` (+1) and `versionName` (e.g. `1.0.0-beta.2`, or `1.0.0` for stable) in `app/build.gradle.kts`, then commit.
+2. Run `scripts/release.sh [notes.md]`. It builds the signed APK, tags `v<version>` and publishes a GitHub Release with the APK attached. Versions containing `beta` are marked as pre-releases.
+
+The signing key lives outside the repo at `~/.android/gitstore-release.keystore`. **Back it up.** Android only installs updates signed with the same key.
