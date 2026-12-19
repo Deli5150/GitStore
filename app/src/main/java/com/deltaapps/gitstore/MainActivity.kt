@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -64,6 +65,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.deltaapps.gitstore.ui.AccountScreen
+import com.deltaapps.gitstore.ui.WelcomeScreen
 import com.deltaapps.gitstore.ui.CenterMessage
 import com.deltaapps.gitstore.ui.DetailScreen
 import com.deltaapps.gitstore.ui.AppsScreen
@@ -91,7 +93,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { GitStoreTheme { StoreRoot(vm) } }
+        setContent {
+            GitStoreTheme {
+                val onboarded by vm.onboarded.collectAsState()
+                Crossfade(onboarded, label = "onboarding") { done ->
+                    if (done) StoreRoot(vm) else WelcomeScreen(vm)
+                }
+            }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {

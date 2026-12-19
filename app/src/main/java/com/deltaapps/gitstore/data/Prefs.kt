@@ -24,6 +24,11 @@ class Prefs(context: Context) {
         set(value) = sp.edit { putBoolean("prereleases", value) }
 
     /** Offer GitStore beta builds as updates. */
+    /** The first-launch welcome / Google sign-in screen has been completed or skipped. */
+    var onboarded: Boolean
+        get() = sp.getBoolean("onboarded", false)
+        set(value) = sp.edit { putBoolean("onboarded", value) }
+
     var selfBetas: Boolean
         get() = sp.getBoolean("self_betas", true)
         set(value) = sp.edit { putBoolean("self_betas", value) }

@@ -168,6 +168,16 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     private val _settingsRev = MutableStateFlow(0)
     val settingsRev = _settingsRev.asStateFlow()
 
+    /** False until the first-launch sign-in screen is finished. */
+    private val _onboarded = MutableStateFlow(prefs.onboarded || _account.value != null)
+    val onboarded = _onboarded.asStateFlow()
+
+    /** Leaves the welcome screen (after signing in, or "Not Now"). */
+    fun finishOnboarding() {
+        prefs.onboarded = true
+        _onboarded.value = true
+    }
+
     private var pushJob: Job? = null
     private var syncJob: Job? = null
 
@@ -225,6 +235,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         prefs.googleAccount = github.json.encodeToString(GoogleAccount.serializer(), account)
         prefs.syncFileId = null
         _account.value = account
+        finishOnboarding()
         syncWith(token, first = true)
         emit("Signed in as ${account.email}.")
     }
