@@ -2,10 +2,14 @@ package com.deltaapps.gitstore.ui
 
 import android.app.Application
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.ContextCompat
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
@@ -17,6 +21,9 @@ import com.deltaapps.gitstore.data.Versions
 import com.deltaapps.gitstore.data.ApkInstaller
 import com.deltaapps.gitstore.data.AppExtras
 import com.deltaapps.gitstore.data.DlState
+import com.deltaapps.gitstore.data.Feeds
+import com.deltaapps.gitstore.data.PackageFinder
+import com.deltaapps.gitstore.data.normalizeLabel
 import com.deltaapps.gitstore.data.GhAsset
 import com.deltaapps.gitstore.data.GhRate
 import com.deltaapps.gitstore.data.GhRelease
@@ -152,6 +159,18 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     private val iconCache = mutableMapOf<String, ImageBitmap?>()
     private val snapshotFile = File(application.filesDir, "snapshot.json")
     private val launcherIcons = LauncherIcons(github, File(application.filesDir, "icons"))
+    private val packageFinder = PackageFinder(github)
+
+    /** All of the owner's repos (with or without APKs), from the last repo list. */
+    @Volatile private var ownerRepos: List<GhRepo> = emptyList()
+
+    /** Installed apps by normalised label; rebuilt when packages change. */
+    @Volatile private var labelIndex: Map<String, String>? = null
+
+    /** Installing, updating or removing any app refreshes the GET / OPEN / UPDATE buttons. */
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = packagesChanged()
+    }
 
     // Google Sync
     private val googleSync = GoogleSync(application, github.json)
@@ -182,6 +201,17 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     private var syncJob: Job? = null
 
     init {
+        ContextCompat.registerReceiver(
+            application,
+            packageReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         restoreSnapshot()
         viewModelScope.launch(Dispatchers.IO) { installer.pruneOld() }
         refreshAll(force = false)
@@ -452,6 +482,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                 launch { _profile.value = runCatching { github.user(owner) }.getOrNull() ?: _profile.value }
                 // GitStore never lists itself; it updates through its own updater.
                 val repos = github.userRepos(owner, force).filter { !it.fork && !isSelf(it.fullName) }
+                ownerRepos = repos
                 var firstError: Exception? = null
                 val apps = repos.map { repo ->
                     async {
@@ -529,6 +560,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                 AppExtras()
             }
             _extras.update { it + (key to result) }
+            // Package names may have arrived: re-check installed state.
+            if (result.packages.isNotEmpty()) _tick.update { it + 1 }
         }
     }
 
@@ -537,6 +570,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         val branch = repo.defaultBranch
         // The app's own launcher icon, read from its source (raw files, no API calls).
         val launcher = async { runCatching { launcherIcons.find(owner, repo.name, branch) }.getOrNull() }
+        val packages = async { runCatching { packageFinder.find(owner, repo.name, branch) }.getOrNull().orEmpty() }
         // Raw README first (free), then the API (finds READMEs in docs/ or .github/).
         val raw = github.readmeRaw(owner, repo.name, branch)
         val (readmePath, text) = raw ?: gate.withPermit { github.readme(repo.fullName) }?.let { api ->
@@ -563,6 +597,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             iconUrl = icon,
             screenshots = parsed?.screenshots.orEmpty(),
             readme = parsed?.body?.takeIf { it.isNotBlank() },
+            packages = packages.await(),
         )
     }
 
@@ -749,29 +784,198 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     // endregion
 
+    // region Live updates
+
+    private var liveJob: Job? = null
+    private var lastRepoList = 0L
+    private var ownerFeedIds: Set<String>? = null
+
+    /**
+     * While GitStore is on screen, watch for changes every minute so the store never shows
+     * stale releases. GitHub's release and activity feeds are free (not API calls); the API is
+     * only asked for the repos that actually changed, plus the owner's repo list every 5 minutes.
+     */
+    fun startLive() {
+        if (liveJob?.isActive == true) return
+        liveJob = viewModelScope.launch {
+            delay(5_000) // let the startup load go first
+            while (true) {
+                try {
+                    checkForChanges()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("GitStore", "Live update check failed", e)
+                }
+                delay(LIVE_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun stopLive() {
+        liveJob?.cancel()
+        liveJob = null
+    }
+
+    private suspend fun checkForChanges() = coroutineScope {
+        if (_refreshing.value) return@coroutineScope
+        val owner = prefs.owner
+        var changed = false
+
+        // New, renamed, archived or removed repos; descriptions and stars.
+        if (System.currentTimeMillis() - lastRepoList > REPO_LIST_INTERVAL_MS) {
+            runCatching { github.userRepos(owner, force = true) }.getOrNull()?.let { list ->
+                lastRepoList = System.currentTimeMillis()
+                val repos = list.filter { !it.fork && !isSelf(it.fullName) }
+                ownerRepos = repos
+                val byKey = repos.associateBy { it.fullName.lowercase() }
+                (_home.value as? Load.Ready)?.value?.let { apps ->
+                    val kept = apps.mapNotNull { a -> byKey[a.key.lowercase()]?.let { a.copy(repo = it) } }
+                    if (kept != apps) {
+                        _home.value = Load.Ready(kept)
+                        changed = true
+                    }
+                }
+            }
+        }
+
+        // Pushes (README, icon, screenshots) show up in the owner's activity feed.
+        val activity = github.feed("https://github.com/$owner.atom")?.let(Feeds::entries)
+        if (activity != null) {
+            val seen = ownerFeedIds
+            ownerFeedIds = activity.map { it.id }.toSet()
+            if (seen != null) {
+                val fresh = activity.filter { it.id !in seen }
+                if (fresh.any { ":CreateEvent/" in it.id || ":create/" in it.id }) lastRepoList = 0
+                fresh.mapNotNull { Feeds.repoOf(it.link) }.distinctBy { it.lowercase() }.forEach(::reloadExtras)
+            }
+        }
+
+        // Releases: one free feed per repo; reload only the ones whose feed changed.
+        val homeKeys = ownerRepos.map { it.fullName }
+        val keys = (homeKeys + prefs.followed).distinctBy { it.lowercase() }
+        val updates = keys.map { key ->
+            async {
+                gate.withPermit {
+                    val entries = github.feed("https://github.com/$key/releases.atom")?.let(Feeds::entries)
+                        ?: return@withPermit null
+                    val sig = Feeds.signature(entries)
+                    val stored = prefs.feedSignature(key)
+                    val stale = if (stored != null) stored != sig else {
+                        // First look at this repo: compare with what we already show.
+                        val known = appByKey(key)?.releases?.map { it.tag }.orEmpty()
+                        val top = entries.firstOrNull()?.let { Feeds.tagOf(it.link) }
+                        top != null && top !in known
+                    }
+                    if (!stale) {
+                        if (stored == null) prefs.setFeedSignature(key, sig)
+                        return@withPermit null
+                    }
+                    key to sig
+                }
+            }
+        }.awaitAll().filterNotNull()
+        for ((key, sig) in updates) {
+            if (reloadRepo(key, isHome = homeKeys.any { it.equals(key, true) })) {
+                prefs.setFeedSignature(key, sig)
+                changed = true
+            }
+        }
+        if (changed) saveSnapshot()
+    }
+
+    /** Fetches one repo's info and releases from the API and puts them in the lists. */
+    private suspend fun reloadRepo(key: String, isHome: Boolean): Boolean = try {
+        val repo = gate.withPermit { github.repo(key, force = true) }
+        val built = buildApp(repo, force = true)
+        if (isHome) {
+            (_home.value as? Load.Ready)?.value?.let { apps ->
+                val others = apps.filterNot { it.key.equals(key, true) }
+                _home.value = Load.Ready((others + listOfNotNull(built)).sortedByDescending { it.latest.publishedAt.orEmpty() })
+            }
+        }
+        if (prefs.followed.any { it.equals(key, true) }) {
+            _following.update { list ->
+                list.map { e ->
+                    if (!e.key.equals(key, true)) e
+                    else FollowEntry(e.key, built ?: e.app, if (built == null) "No APK in this repo's releases." else null)
+                }
+            }
+        }
+        if (built != null) synchronized(previews) { previews[key.lowercase()]?.let { previews[key.lowercase()] = built } }
+        _tick.update { it + 1 }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("GitStore", "Couldn't reload $key", e)
+        false
+    }
+
+    /** Re-reads README, icon and package name after a push. */
+    private fun reloadExtras(key: String) {
+        val storeApp = appByKey(key) ?: return
+        github.evict(storeApp.key)
+        synchronized(extrasRequested) { extrasRequested.remove(storeApp.key) }
+        ensureExtras(storeApp)
+    }
+
+    // endregion
+
     // region Install
 
+    /**
+     * The installed package for an app, if any: the one GitStore installed, else a package
+     * name from the app's source, else an installed app with the same name.
+     */
+    private fun installedPackage(storeApp: StoreApp): String? {
+        val key = storeApp.key
+        if (key.equals(SELF_REPO, true)) return getApplication<Application>().packageName
+        prefs.packageFor(key)?.takeIf { installer.installed(it) != null }?.let { return it }
+        val extras = _extras.value[key]
+        extras?.packages?.firstOrNull { installer.installed(it) != null }?.let { return it }
+        val labels = labelIndex ?: installer.installedLabels().also { labelIndex = it }
+        return listOfNotNull(extras?.title, storeApp.fallbackName, storeApp.repo.name)
+            .map(::normalizeLabel).filter { it.length >= 3 }.distinct()
+            .firstNotNullOfOrNull { labels[it] }
+    }
+
+    private fun installedPackage(key: String): String? =
+        appByKey(key)?.let(::installedPackage)
+            ?: getApplication<Application>().packageName.takeIf { key.equals(SELF_REPO, true) }
+
     fun statusOf(storeApp: StoreApp): InstallStatus {
-        val pkg = prefs.packageFor(storeApp.key)
-            ?: getApplication<Application>().packageName.takeIf { storeApp.key.equals(SELF_REPO, true) }
-            ?: return InstallStatus.NotInstalled
+        val pkg = installedPackage(storeApp) ?: return InstallStatus.NotInstalled
         val info = installer.installed(pkg) ?: return InstallStatus.NotInstalled
-        val expected = prefs.versionCodeFor(storeApp.key, storeApp.latest.tag)
+        val latest = storeApp.latest
+        val expected = if (prefs.packageFor(storeApp.key) == pkg) prefs.versionCodeFor(storeApp.key, latest.tag) else -1
         if (expected > 0) {
             return if (PackageInfoCompat.getLongVersionCode(info) >= expected) InstallStatus.Installed
             else InstallStatus.UpdateAvailable
         }
-        return if (Fmt.version(info.versionName.orEmpty()) == Fmt.version(storeApp.latest.tag)) InstallStatus.Installed
-        else InstallStatus.UpdateAvailable
+        val installedName = info.versionName.orEmpty()
+        val upToDate = if (installedName.any(Char::isDigit) && latest.tag.any(Char::isDigit)) {
+            // Newer than the latest listed release (say, a beta) also counts as up to date.
+            Versions.compare(installedName, latest.tag) >= 0
+        } else {
+            // Tags that aren't version numbers: installed or updated since the release came out.
+            val published = latest.publishedAt?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+            published == null || info.lastUpdateTime >= published
+        }
+        return if (upToDate) InstallStatus.Installed else InstallStatus.UpdateAvailable
     }
 
     fun installedIcon(key: String): ImageBitmap? = synchronized(iconCache) {
         iconCache.getOrPut(key) {
-            val pkg = prefs.packageFor(key)
-                ?: getApplication<Application>().packageName.takeIf { key.equals(SELF_REPO, true) }
-                ?: return@getOrPut null
+            val pkg = installedPackage(key) ?: return@getOrPut null
             installer.appIcon(pkg)?.let { runCatching { it.toBitmap(192, 192).asImageBitmap() }.getOrNull() }
         }
+    }
+
+    private fun packagesChanged() {
+        labelIndex = null
+        synchronized(iconCache) { iconCache.clear() }
+        _tick.update { it + 1 }
     }
 
     /** The main GET / OPEN / UPDATE button, or cancel while downloading. */
@@ -785,7 +989,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     fun open(storeApp: StoreApp) {
         if (storeApp.key.equals(SELF_REPO, true)) return emit("You're already in GitStore.")
-        val intent = prefs.packageFor(storeApp.key)?.let { installer.launchIntent(it) }
+        val intent = installedPackage(storeApp)?.let { installer.launchIntent(it) }
         if (intent != null) _events.tryEmit(UiEvent.Launch(intent)) else emit("This app can't be opened.")
     }
 
@@ -854,8 +1058,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         if (_account.value != null && System.currentTimeMillis() - _sync.value.lastSynced > 10 * 60_000) {
             syncNow(interactive = false)
         }
-        synchronized(iconCache) { iconCache.clear() }
-        _tick.update { it + 1 }
+        packagesChanged()
         val pending = pendingInstall ?: return
         val blocker = pending.afterUninstallOf
         if (blocker != null) {
@@ -947,5 +1150,15 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun emit(text: String) {
         _events.tryEmit(UiEvent.Message(text))
+    }
+
+    override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(packageReceiver) }
+        super.onCleared()
+    }
+
+    private companion object {
+        const val LIVE_INTERVAL_MS = 60_000L
+        const val REPO_LIST_INTERVAL_MS = 5 * 60_000L
     }
 }

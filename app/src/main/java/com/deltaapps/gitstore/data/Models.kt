@@ -123,6 +123,8 @@ data class AppExtras(
     val iconUrl: String? = null,
     val screenshots: List<Screenshot> = emptyList(),
     val readme: String? = null,
+    /** Likely Android package names, read from the app's source. */
+    val packages: List<String> = emptyList(),
 )
 
 fun prettifyName(raw: String): String {

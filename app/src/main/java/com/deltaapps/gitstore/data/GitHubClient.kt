@@ -47,7 +47,7 @@ class GitHubClient(cacheDir: File, private val token: () -> String?) {
         .build()
 
     private fun ttlFor(path: String): Int = when {
-        path.endsWith("/rate_limit") -> 0
+        path.endsWith("/rate_limit") || path.endsWith(".atom") -> 0
         path.lowercase().contains("/readme") || path.contains("/git/trees/") -> 6 * 3600
         Regex("^/users/[^/]+$").matches(path) -> 6 * 3600
         else -> 10 * 60
@@ -187,6 +187,41 @@ class GitHubClient(cacheDir: File, private val token: () -> String?) {
             if (r.code == 401) throw GitHubException("GitHub rejected this token.")
             if (!r.isSuccessful) throw GitHubException("Couldn't check the limit (${r.code}).")
             decode<GhRateLimit>(r.body?.string().orEmpty()).rate
+        }
+    }
+
+    /**
+     * A github.com Atom feed (releases or activity). These aren't API calls, so they don't
+     * count against the rate limit; each request revalidates with the server's ETag.
+     * null when offline or missing.
+     */
+    suspend fun feed(url: String): String? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "GitStore-Android")
+            .cacheControl(CacheControl.Builder().noCache().build())
+            .build()
+        try {
+            http.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    /** Drops cached README, file tree and raw files for a repo so the next load is fresh. */
+    fun evict(fullName: String) {
+        val name = fullName.lowercase()
+        val marks = listOf(
+            "raw.githubusercontent.com/$name/",
+            "api.github.com/repos/$name/readme",
+            "api.github.com/repos/$name/git/trees/",
+        )
+        runCatching {
+            val urls = cache.urls()
+            while (urls.hasNext()) {
+                val u = urls.next().lowercase()
+                if (marks.any { it in u }) urls.remove()
+            }
         }
     }
 

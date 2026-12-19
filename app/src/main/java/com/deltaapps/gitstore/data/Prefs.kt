@@ -42,6 +42,10 @@ class Prefs(context: Context) {
     fun packageFor(repo: String): String? = sp.getString("pkg:${repo.lowercase()}", null)
     fun setPackage(repo: String, pkg: String) = sp.edit { putString("pkg:${repo.lowercase()}", pkg) }
 
+    /** Fingerprint of a repo's releases feed when we last loaded its releases. */
+    fun feedSignature(repo: String): String? = sp.getString("feed:${repo.lowercase()}", null)
+    fun setFeedSignature(repo: String, sig: String) = sp.edit { putString("feed:${repo.lowercase()}", sig) }
+
     /** versionCode of the APK attached to a given release tag, once downloaded. */
     fun versionCodeFor(repo: String, tag: String): Long = sp.getLong("vc:${repo.lowercase()}:$tag", -1)
     fun setVersionCode(repo: String, tag: String, code: Long) =

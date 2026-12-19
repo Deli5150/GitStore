@@ -123,6 +123,16 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         vm.onResume()
     }
+
+    override fun onStart() {
+        super.onStart()
+        vm.startLive()
+    }
+
+    override fun onStop() {
+        vm.stopLive()
+        super.onStop()
+    }
 }
 
 private sealed interface Route {

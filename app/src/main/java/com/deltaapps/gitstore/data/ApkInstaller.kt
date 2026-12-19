@@ -107,6 +107,24 @@ class ApkInstaller(private val context: Context) {
 
     fun launchIntent(pkg: String): Intent? = pm.getLaunchIntentForPackage(pkg)
 
+    /**
+     * User-installed apps with a launcher icon, keyed by a normalised label
+     * (lowercase letters and digits only). Used to recognise apps installed outside GitStore.
+     */
+    fun installedLabels(): Map<String, String> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val out = mutableMapOf<String, String>()
+        runCatching { pm.queryIntentActivities(intent, 0) }.getOrNull().orEmpty().forEach { ri ->
+            val ai = ri.activityInfo?.applicationInfo ?: return@forEach
+            if (ai.packageName == context.packageName) return@forEach
+            if (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0) return@forEach
+            val label = runCatching { ri.loadLabel(pm).toString() }.getOrNull() ?: return@forEach
+            val key = normalizeLabel(label)
+            if (key.isNotEmpty()) out.putIfAbsent(key, ai.packageName)
+        }
+        return out
+    }
+
     fun appIcon(pkg: String) = try {
         pm.getApplicationIcon(pkg)
     } catch (_: Exception) {
@@ -123,3 +141,5 @@ class ApkInstaller(private val context: Context) {
         apkDir.listFiles()?.forEach { it.delete() }
     }
 }
+
+fun normalizeLabel(s: String): String = s.lowercase().filter { it.isLetterOrDigit() }
