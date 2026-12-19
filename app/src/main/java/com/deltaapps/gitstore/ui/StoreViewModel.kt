@@ -22,6 +22,7 @@ import com.deltaapps.gitstore.data.ApkInstaller
 import com.deltaapps.gitstore.data.AppExtras
 import com.deltaapps.gitstore.data.DlState
 import com.deltaapps.gitstore.data.Feeds
+import com.deltaapps.gitstore.data.UpdateNotifier
 import com.deltaapps.gitstore.data.PackageFinder
 import com.deltaapps.gitstore.data.normalizeLabel
 import com.deltaapps.gitstore.data.GhAsset
@@ -77,6 +78,8 @@ sealed interface UiEvent {
     data class Message(val text: String) : UiEvent
     /** Google needs the user to choose an account or approve access. */
     data class Authorize(val intent: PendingIntent) : UiEvent
+    /** Ask Android for permission to post update notifications. */
+    data object RequestNotifications : UiEvent
 }
 
 data class SyncStatus(val busy: Boolean = false, val error: String? = null, val lastSynced: Long = 0)
@@ -672,6 +675,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun addFollowed(apps: List<StoreApp>) {
         prefs.followed = prefs.followed + apps.map { it.key }
+        // Only releases after this point are announced.
+        apps.forEach { if (prefs.notifiedTag(it.key) == null) prefs.setNotifiedTag(it.key, it.latest.tag) }
+        if (prefs.notifyUpdates) askForNotifications()
         _following.update { list -> list + apps.map { FollowEntry(it.key, it) } }
         saveSnapshot()
         markChanged()
@@ -1099,6 +1105,25 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshRate()
     }
+
+    fun setNotifyUpdates(value: Boolean) {
+        prefs.notifyUpdates = value
+        if (value) askForNotifications()
+    }
+
+    /** True if update notifications are on in GitStore but blocked by Android. */
+    fun notificationsBlocked(): Boolean =
+        prefs.notifyUpdates && !UpdateNotifier.canNotify(getApplication())
+
+    private fun askForNotifications() {
+        if (!UpdateNotifier.canNotify(getApplication())) _events.tryEmit(UiEvent.RequestNotifications)
+    }
+
+    /** A notification was tapped: show that app. */
+    private val _openRequest = MutableStateFlow<String?>(null)
+    val openRequest = _openRequest.asStateFlow()
+    fun requestOpen(key: String) { _openRequest.value = key }
+    fun consumeOpen() { _openRequest.value = null }
 
     fun setIncludePrereleases(value: Boolean) {
         prefs.includePrereleases = value

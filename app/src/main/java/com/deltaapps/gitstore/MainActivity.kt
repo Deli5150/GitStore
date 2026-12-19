@@ -1,7 +1,14 @@
 package com.deltaapps.gitstore
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import android.os.Bundle
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import com.deltaapps.gitstore.data.UpdateNotifier
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -90,8 +97,30 @@ class MainActivity : ComponentActivity() {
         vm.onAuthorizationResult(r.resultCode == RESULT_OK, r.data)
     }
 
+    /** Android 13+ asks before an app may post notifications. */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(this, "Update notifications are off. You can allow them in Android Settings.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        // adb shell am start -n com.deltaapps.gitstore/.MainActivity --ez debug_check_updates true
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("debug_check_updates", false) == true) {
+            UpdateNotifier.checkNow(this)
+        }
+        intent?.getStringExtra(UpdateNotifier.EXTRA_OPEN_APP)?.let { key ->
+            intent.removeExtra(UpdateNotifier.EXTRA_OPEN_APP)
+            vm.requestOpen(key)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleIntent(intent)
         enableEdgeToEdge()
         setContent {
             GitStoreTheme {
@@ -108,6 +137,24 @@ class MainActivity : ComponentActivity() {
                     when (event) {
                         is UiEvent.Message -> Toast.makeText(this@MainActivity, event.text, Toast.LENGTH_LONG).show()
                         is UiEvent.Authorize -> authorize.launch(IntentSenderRequest.Builder(event.intent).build())
+                        UiEvent.RequestNotifications -> when {
+                            Build.VERSION.SDK_INT >= 33 &&
+                                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) &&
+                                vm.prefs.askedNotifications ->
+                                // Android won't show the prompt again; open GitStore's notification settings.
+                                startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                                )
+                            Build.VERSION.SDK_INT >= 33 -> {
+                                vm.prefs.askedNotifications = true
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            else -> startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                            )
+                        }
                         is UiEvent.Launch -> try {
                             startActivity(event.intent)
                         } catch (_: ActivityNotFoundException) {
@@ -168,6 +215,18 @@ private fun StoreRoot(vm: StoreViewModel) {
     // Recompose when the app lists change so detail pages find their app.
     vm.home.collectAsState().value
     vm.following.collectAsState().value
+
+    // Tapped an update notification: open that app's page.
+    val openRequest by vm.openRequest.collectAsState()
+    LaunchedEffect(openRequest) {
+        val key = openRequest ?: return@LaunchedEffect
+        repeat(50) { if (vm.appByKey(key) == null) delay(100) }
+        viewer = null
+        stack.clear()
+        tab = 1
+        stack.add(Route.Detail(key))
+        vm.consumeOpen()
+    }
 
     BackHandler(enabled = viewer != null || stack.isNotEmpty() || tab != 0) {
         when {

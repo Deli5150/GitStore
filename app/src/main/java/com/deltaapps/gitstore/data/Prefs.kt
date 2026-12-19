@@ -29,6 +29,24 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("onboarded", false)
         set(value) = sp.edit { putBoolean("onboarded", value) }
 
+    /** Notify when followed apps get a new release. */
+    var notifyUpdates: Boolean
+        get() = sp.getBoolean("notify_updates", true)
+        set(value) = sp.edit { putBoolean("notify_updates", value) }
+
+    /** We've shown Android's notification permission prompt before. */
+    var askedNotifications: Boolean
+        get() = sp.getBoolean("asked_notifications", false)
+        set(value) = sp.edit { putBoolean("asked_notifications", value) }
+
+    /** Latest release tag we've told the user about (or seen when they followed it). */
+    fun notifiedTag(repo: String): String? = sp.getString("ntag:${repo.lowercase()}", null)
+    fun setNotifiedTag(repo: String, tag: String) = sp.edit { putString("ntag:${repo.lowercase()}", tag) }
+
+    /** Release-feed fingerprint at the last background check. */
+    fun notifySignature(repo: String): String? = sp.getString("nfeed:${repo.lowercase()}", null)
+    fun setNotifySignature(repo: String, sig: String) = sp.edit { putString("nfeed:${repo.lowercase()}", sig) }
+
     var selfBetas: Boolean
         get() = sp.getBoolean("self_betas", true)
         set(value) = sp.edit { putBoolean("self_betas", value) }

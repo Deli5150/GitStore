@@ -174,6 +174,41 @@ fun SettingsScreen(vm: StoreViewModel, contentPadding: PaddingValues) {
         }
 
         item {
+            var notify by remember(rev) { mutableStateOf(vm.prefs.notifyUpdates) }
+            // Re-checked when returning from Android's settings.
+            val tick by vm.tick.collectAsState()
+            val blocked = remember(notify, tick) { vm.notificationsBlocked() }
+            GroupLabel("Notifications")
+            Group {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Followed app updates", color = c.label, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = notify,
+                        onCheckedChange = { notify = it; vm.setNotifyUpdates(it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF34C759), checkedThumbColor = Color.White),
+                    )
+                }
+                if (blocked) {
+                    GroupDivider()
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { vm.setNotifyUpdates(true) }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                    ) {
+                        Text("Allow Notifications", color = c.accent, fontSize = 17.sp)
+                    }
+                }
+            }
+            GroupFooter(
+                if (blocked) "Android is blocking GitStore's notifications. Allow them to hear about new releases."
+                else "Get a notification when an app you follow publishes a new release. GitStore checks about every 30 minutes.",
+            )
+        }
+
+        item {
             val selfStatus by vm.selfStatus.collectAsState()
             val selfUpdate by vm.selfUpdate.collectAsState()
             var betas by remember(rev) { mutableStateOf(vm.prefs.selfBetas) }
