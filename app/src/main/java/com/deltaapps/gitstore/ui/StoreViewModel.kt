@@ -1,6 +1,7 @@
 package com.deltaapps.gitstore.ui
 
 import android.app.Application
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
@@ -22,7 +23,12 @@ import com.deltaapps.gitstore.data.GhRelease
 import com.deltaapps.gitstore.data.GhRepo
 import com.deltaapps.gitstore.data.GhUser
 import com.deltaapps.gitstore.data.GitHubException
+import com.deltaapps.gitstore.data.GoogleAccount
+import com.deltaapps.gitstore.data.GoogleSync
+import com.deltaapps.gitstore.data.SyncConsentRequired
+import com.deltaapps.gitstore.data.SyncData
 import com.deltaapps.gitstore.data.IconFinder
+import com.deltaapps.gitstore.data.LauncherIcons
 import com.deltaapps.gitstore.data.NotFoundException
 import com.deltaapps.gitstore.data.ReadmeParser
 import com.deltaapps.gitstore.data.SavedApp
@@ -33,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -61,7 +68,11 @@ data class FollowEntry(val key: String, val app: StoreApp? = null, val error: St
 sealed interface UiEvent {
     data class Launch(val intent: Intent) : UiEvent
     data class Message(val text: String) : UiEvent
+    /** Google needs the user to choose an account or approve access. */
+    data class Authorize(val intent: PendingIntent) : UiEvent
 }
+
+data class SyncStatus(val busy: Boolean = false, val error: String? = null, val lastSynced: Long = 0)
 
 enum class InstallStatus { NotInstalled, Installed, UpdateAvailable }
 
@@ -140,13 +151,188 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     private val previews = mutableMapOf<String, StoreApp>()
     private val iconCache = mutableMapOf<String, ImageBitmap?>()
     private val snapshotFile = File(application.filesDir, "snapshot.json")
+    private val launcherIcons = LauncherIcons(github, File(application.filesDir, "icons"))
+
+    // Google Sync
+    private val googleSync = GoogleSync(application, github.json)
+
+    private val _account = MutableStateFlow(
+        prefs.googleAccount?.let { runCatching { github.json.decodeFromString<GoogleAccount>(it) }.getOrNull() },
+    )
+    val account = _account.asStateFlow()
+
+    private val _sync = MutableStateFlow(SyncStatus(lastSynced = prefs.syncLastSynced))
+    val sync = _sync.asStateFlow()
+
+    /** Bumped when synced settings arrive from the cloud, so Settings re-reads them. */
+    private val _settingsRev = MutableStateFlow(0)
+    val settingsRev = _settingsRev.asStateFlow()
+
+    private var pushJob: Job? = null
+    private var syncJob: Job? = null
 
     init {
         restoreSnapshot()
         viewModelScope.launch(Dispatchers.IO) { installer.pruneOld() }
         refreshAll(force = false)
         checkSelfUpdate()
+        if (_account.value != null) syncNow(interactive = false)
     }
+
+    // region Google Sync
+
+    fun signIn() {
+        if (_sync.value.busy) return
+        _sync.update { it.copy(busy = true, error = null) }
+        syncJob = viewModelScope.launch {
+            try {
+                completeSignIn(googleSync.token())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SyncConsentRequired) {
+                _events.tryEmit(UiEvent.Authorize(e.intent))
+            } catch (e: Exception) {
+                _sync.update { it.copy(error = e.message ?: "Couldn't sign in.") }
+            } finally {
+                _sync.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    /** Result of the Google account / consent screen. */
+    fun onAuthorizationResult(ok: Boolean, data: Intent?) {
+        if (!ok) {
+            _sync.update { it.copy(busy = false, error = if (_account.value == null) null else it.error) }
+            return
+        }
+        _sync.update { it.copy(busy = true, error = null) }
+        syncJob = viewModelScope.launch {
+            try {
+                val token = googleSync.tokenFrom(data)
+                if (_account.value == null) completeSignIn(token) else syncWith(token, first = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _sync.update { it.copy(error = e.message ?: "Couldn't sign in.") }
+            } finally {
+                _sync.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    private suspend fun completeSignIn(token: String) {
+        val account = googleSync.account(token)
+        prefs.googleAccount = github.json.encodeToString(GoogleAccount.serializer(), account)
+        prefs.syncFileId = null
+        _account.value = account
+        syncWith(token, first = true)
+        emit("Signed in as ${account.email}.")
+    }
+
+    /** Pulls newer settings from Google Drive, or pushes this device's if they're newer. */
+    fun syncNow(interactive: Boolean = true) {
+        if (_account.value == null || _sync.value.busy) return
+        _sync.update { it.copy(busy = true, error = null) }
+        syncJob = viewModelScope.launch {
+            try {
+                syncWith(googleSync.token(), first = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SyncConsentRequired) {
+                if (interactive) _events.tryEmit(UiEvent.Authorize(e.intent))
+                else _sync.update { it.copy(error = "Sign in again to keep syncing.") }
+            } catch (e: Exception) {
+                _sync.update { it.copy(error = e.message ?: "Couldn't sync.") }
+            } finally {
+                _sync.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    private suspend fun syncWith(token: String, first: Boolean) {
+        val (fileId, remote) = googleSync.download(token)
+        val local = localSyncData()
+        val result = when {
+            remote == null -> local
+            // First sign-in on this device: restore the backup, keeping apps followed here too.
+            first -> remote.copy(
+                updatedAt = System.currentTimeMillis(),
+                githubToken = remote.githubToken ?: local.githubToken,
+                followed = (remote.followed + local.followed).distinctBy { it.lowercase() },
+            )
+            remote.updatedAt > local.updatedAt -> remote
+            else -> local
+        }
+        if (result != local) applySyncData(result)
+        if (result != remote) prefs.syncFileId = googleSync.upload(token, fileId ?: prefs.syncFileId, result)
+        else if (fileId != null) prefs.syncFileId = fileId
+        val now = System.currentTimeMillis()
+        prefs.syncLastSynced = now
+        _sync.update { it.copy(error = null, lastSynced = now) }
+    }
+
+    private fun localSyncData() = SyncData(
+        updatedAt = prefs.syncChangedAt,
+        owner = prefs.owner,
+        githubToken = prefs.token,
+        includePrereleases = prefs.includePrereleases,
+        selfBetas = prefs.selfBetas,
+        followed = prefs.followed,
+    )
+
+    private fun applySyncData(data: SyncData) {
+        val ownerChanged = data.owner != null && !data.owner.equals(prefs.owner, true)
+        val prereleasesChanged = data.includePrereleases != prefs.includePrereleases
+        val betasChanged = data.selfBetas != prefs.selfBetas
+        val followedChanged = data.followed.map { it.lowercase() } != prefs.followed.map { it.lowercase() }
+        data.owner?.let { prefs.owner = it }
+        prefs.token = data.githubToken
+        prefs.includePrereleases = data.includePrereleases
+        prefs.selfBetas = data.selfBetas
+        prefs.followed = data.followed.filterNot(::isSelf)
+        prefs.syncChangedAt = data.updatedAt
+        _settingsRev.update { it + 1 }
+        if (ownerChanged) {
+            _home.value = Load.Loading
+            _profile.value = null
+        }
+        if (ownerChanged || prereleasesChanged || followedChanged) {
+            viewModelScope.launch {
+                joinAll(launch { loadHome() }, launch { loadFollowing() })
+                saveSnapshot()
+            }
+        }
+        if (betasChanged) checkSelfUpdate()
+    }
+
+    /** A synced setting changed here; upload it shortly. */
+    private fun markChanged() {
+        prefs.syncChangedAt = System.currentTimeMillis()
+        if (_account.value == null) return
+        pushJob?.cancel()
+        pushJob = viewModelScope.launch {
+            delay(1500)
+            syncJob?.join()
+            syncNow(interactive = false)
+        }
+    }
+
+    fun signOut() {
+        pushJob?.cancel()
+        syncJob?.cancel()
+        viewModelScope.launch {
+            val token = runCatching { googleSync.token() }.getOrNull()
+            googleSync.signOut(token)
+        }
+        prefs.googleAccount = null
+        prefs.syncFileId = null
+        prefs.syncLastSynced = 0
+        _account.value = null
+        _sync.value = SyncStatus()
+        emit("Signed out. Your settings stay on this device.")
+    }
+
+    // endregion
 
     // region Self update
 
@@ -176,6 +362,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSelfBetas(value: Boolean) {
         prefs.selfBetas = value
+        markChanged()
         checkSelfUpdate()
     }
 
@@ -334,9 +521,11 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun loadExtras(repo: GhRepo): AppExtras {
+    private suspend fun loadExtras(repo: GhRepo): AppExtras = coroutineScope {
         val owner = repo.owner.login
         val branch = repo.defaultBranch
+        // The app's own launcher icon, read from its source (raw files, no API calls).
+        val launcher = async { runCatching { launcherIcons.find(owner, repo.name, branch) }.getOrNull() }
         // Raw README first (free), then the API (finds READMEs in docs/ or .github/).
         val raw = github.readmeRaw(owner, repo.name, branch)
         val (readmePath, text) = raw ?: gate.withPermit { github.readme(repo.fullName) }?.let { api ->
@@ -348,12 +537,17 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         val parsed = text?.let {
             withContext(Dispatchers.Default) { ReadmeParser.parse(it, owner, repo.name, branch, dir) }
         }
-        var icon = parsed?.iconUrl
+        var icon = launcher.await() ?: parsed?.iconUrl
         if (icon == null) {
+            // Look through the whole repo: manifests in other folders, then any icon-like image.
             val tree = runCatching { gate.withPermit { github.tree(repo.fullName, branch) } }.getOrNull()
-            icon = tree?.let { IconFinder.find(it, owner, repo.name, branch) }
+            if (tree != null) {
+                val paths = tree.tree.filter { it.type == "blob" }.map { it.path }.toSet()
+                icon = runCatching { launcherIcons.find(owner, repo.name, branch, paths) }.getOrNull()
+                    ?: IconFinder.find(tree, owner, repo.name, branch)
+            }
         }
-        return AppExtras(
+        AppExtras(
             title = parsed?.title,
             iconUrl = icon,
             screenshots = parsed?.screenshots.orEmpty(),
@@ -434,6 +628,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         prefs.followed = prefs.followed + apps.map { it.key }
         _following.update { list -> list + apps.map { FollowEntry(it.key, it) } }
         saveSnapshot()
+        markChanged()
     }
 
     fun followApp(storeApp: StoreApp) {
@@ -445,6 +640,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         prefs.followed = prefs.followed.filterNot { it.equals(key, true) }
         _following.update { list -> list.filterNot { it.key.equals(key, true) } }
         saveSnapshot()
+        markChanged()
     }
 
     /** Searches GitHub. Direct owner/repo input and links are handled by the screen. */
@@ -644,6 +840,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onResume() {
+        if (_account.value != null && System.currentTimeMillis() - _sync.value.lastSynced > 10 * 60_000) {
+            syncNow(interactive = false)
+        }
         synchronized(iconCache) { iconCache.clear() }
         _tick.update { it + 1 }
         val pending = pendingInstall ?: return
@@ -672,18 +871,24 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         val clean = login.trim().removePrefix("@")
         if (clean.isEmpty() || clean.equals(prefs.owner, true)) return
         prefs.owner = clean
+        markChanged()
         _home.value = Load.Loading
         _profile.value = null
         viewModelScope.launch { loadHome() }
     }
 
     fun setToken(token: String) {
-        prefs.token = token.trim().ifEmpty { null }
+        val clean = token.trim().ifEmpty { null }
+        if (clean != prefs.token) {
+            prefs.token = clean
+            markChanged()
+        }
         refreshRate()
     }
 
     fun setIncludePrereleases(value: Boolean) {
         prefs.includePrereleases = value
+        markChanged()
         refreshAll(force = false)
     }
 

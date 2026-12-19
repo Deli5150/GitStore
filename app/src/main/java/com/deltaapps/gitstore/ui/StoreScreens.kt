@@ -87,16 +87,8 @@ private fun topPadding() = WindowInsets.statusBars.asPaddingValues().calculateTo
 
 @Composable
 private fun ProfileButton(vm: StoreViewModel, onClick: () -> Unit) {
-    val profile by vm.profile.collectAsState()
-    Box(
-        Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(Store.colors.fill)
-            .clickable(onClick = onClick),
-    ) {
-        profile?.avatarUrl?.let { AsyncImage(it, "Settings", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-    }
+    val account by vm.account.collectAsState()
+    AccountAvatar(account, 38.dp, Modifier.clip(CircleShape).clickable(onClick = onClick))
 }
 
 @Composable
@@ -146,7 +138,7 @@ fun NewsScreen(
     listState: LazyListState,
     contentPadding: PaddingValues,
     onOpen: (StoreApp) -> Unit,
-    onSettings: () -> Unit,
+    onAccount: () -> Unit,
 ) {
     val c = Store.colors
     val state by vm.home.collectAsState()
@@ -164,7 +156,7 @@ fun NewsScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             item(key = "header") {
-                LargeTitle("News", overline = today) { ProfileButton(vm, onSettings) }
+                LargeTitle("News", overline = today) { ProfileButton(vm, onAccount) }
             }
             item(key = "self-update") { SelfUpdateBanner(vm) }
             when (val s = state) {

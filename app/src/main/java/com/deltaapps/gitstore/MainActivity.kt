@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.deltaapps.gitstore.ui.AccountScreen
 import com.deltaapps.gitstore.ui.CenterMessage
 import com.deltaapps.gitstore.ui.DetailScreen
 import com.deltaapps.gitstore.ui.AppsScreen
@@ -80,6 +83,11 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val vm: StoreViewModel by viewModels()
 
+    /** Google's account picker / consent screen for Google Sync. */
+    private val authorize = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        vm.onAuthorizationResult(r.resultCode == RESULT_OK, r.data)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -90,6 +98,7 @@ class MainActivity : ComponentActivity() {
                 vm.events.collect { event ->
                     when (event) {
                         is UiEvent.Message -> Toast.makeText(this@MainActivity, event.text, Toast.LENGTH_LONG).show()
+                        is UiEvent.Authorize -> authorize.launch(IntentSenderRequest.Builder(event.intent).build())
                         is UiEvent.Launch -> try {
                             startActivity(event.intent)
                         } catch (_: ActivityNotFoundException) {
@@ -111,6 +120,7 @@ private sealed interface Route {
     data class Detail(val key: String) : Route
     data class History(val key: String) : Route
     data object Search : Route
+    data object Account : Route
 }
 
 private data class Tab(val title: String, val icon: ImageVector)
@@ -198,7 +208,7 @@ private fun StoreRoot(vm: StoreViewModel) {
                 val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
                 when (val route = nav.route) {
                     null -> when (nav.tab) {
-                        0 -> NewsScreen(vm, newsList, bottomOnly, onOpen = { stack.add(Route.Detail(it.key)) }, onSettings = { selectTab(2) })
+                        0 -> NewsScreen(vm, newsList, bottomOnly, onOpen = { stack.add(Route.Detail(it.key)) }, onAccount = { stack.add(Route.Account) })
                         1 -> AppsScreen(
                             vm, appsSegment, { appsSegment = it }, deltaList, followList, bottomOnly,
                             onOpen = { stack.add(Route.Detail(it.key)) },
@@ -223,6 +233,7 @@ private fun StoreRoot(vm: StoreViewModel) {
                         vm, backLabel, bottomOnly, onBack = pop,
                         onOpen = { stack.add(Route.Detail(it.key)) },
                     )
+                    Route.Account -> AccountScreen(vm, backLabel, bottomOnly, onBack = pop)
                     is Route.History -> {
                         val app = vm.appByKey(route.key)
                         if (app == null) MissingApp(pop)
