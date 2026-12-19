@@ -2,7 +2,7 @@
 
 # GitStore
 
-An App Store–style Android app for installing APKs straight from GitHub releases.
+An App Store app for installing APKs straight from GitHub releases.
 
 **Install:** download the latest `GitStore-*.apk` from [Releases](https://github.com/Deli5150/GitStore/releases) and open it on your phone. After that, GitStore keeps itself up to date.
 
