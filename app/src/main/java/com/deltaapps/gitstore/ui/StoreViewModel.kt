@@ -199,7 +199,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull() ?: return
         if (snap.owner.equals(prefs.owner, true)) {
             _profile.value = snap.profile
-            val apps = snap.home.mapNotNull(::rebuild)
+            val apps = snap.home.filterNot { isSelf(it.repo.fullName) }.mapNotNull(::rebuild)
             if (apps.isNotEmpty()) _home.value = Load.Ready(apps)
         }
         _extras.value = snap.extras
@@ -252,7 +252,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         try {
             coroutineScope {
                 launch { _profile.value = runCatching { github.user(owner) }.getOrNull() ?: _profile.value }
-                val repos = github.userRepos(owner, force).filter { !it.fork }
+                // GitStore never lists itself; it updates through its own updater.
+                val repos = github.userRepos(owner, force).filter { !it.fork && !isSelf(it.fullName) }
                 var firstError: Exception? = null
                 val apps = repos.map { repo ->
                     async {
@@ -293,6 +294,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun loadFollowing(force: Boolean = false) = coroutineScope {
+        if (prefs.followed.any(::isSelf)) prefs.followed = prefs.followed.filterNot(::isSelf)
         val keys = prefs.followed
         val previous = _following.value.associateBy { it.key }
         _following.value = keys.map { previous[it] ?: FollowEntry(it) }
@@ -366,6 +368,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     fun isOwnerApp(key: String) = (home.value as? Load.Ready)?.value?.any { it.key.equals(key, true) } == true
 
+    private fun isSelf(fullName: String) = fullName.equals(SELF_REPO, true)
+
     fun isFollowed(key: String) = prefs.followed.any { it.equals(key, true) }
 
     // endregion
@@ -382,7 +386,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             _followBusy.value = true
             try {
                 if ('/' in target) {
-                    if (isFollowed(target)) {
+                    if (isSelf(target)) {
+                        emit("You're already using GitStore. It updates itself from Settings.")
+                    } else if (isFollowed(target)) {
                         emit("You already follow $target.")
                     } else {
                         val repo = github.repo(target)
@@ -397,7 +403,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 } else {
-                    val repos = github.userRepos(target).filter { !it.fork && !isFollowed(it.fullName) }
+                    val repos = github.userRepos(target).filter { !it.fork && !isSelf(it.fullName) && !isFollowed(it.fullName) }
                     val apps = coroutineScope {
                         repos.map { r -> async { runCatching { buildApp(r) }.getOrNull() } }.awaitAll().filterNotNull()
                     }
@@ -453,7 +459,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             _search.value = try {
                 // Bias toward Android projects unless the query already says so.
                 val terms = if (q.contains("android", true) || q.contains(':')) q else "$q android"
-                Load.Ready(github.searchRepos(terms))
+                Load.Ready(github.searchRepos(terms).filterNot { isSelf(it.fullName) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: GitHubException) {

@@ -1,9 +1,16 @@
+<p align="center"><img src="docs/icon.svg" width="128" alt="GitStore icon"></p>
+
 # GitStore
 
 An App Store–style Android app for installing APKs straight from GitHub releases.
 
+**Install:** download the latest `GitStore-*.apk` from [Releases](https://github.com/Deli5150/GitStore/releases) and open it on your phone. After that, GitStore keeps itself up to date.
+
+| <img src="docs/screenshots/android-news.png" width="180" alt="News"> | <img src="docs/screenshots/android-apps.png" width="180" alt="Delta Apps"> | <img src="docs/screenshots/android-app-page.png" width="180" alt="App page"> | <img src="docs/screenshots/android-search.png" width="180" alt="Search"> | <img src="docs/screenshots/android-settings.png" width="180" alt="Settings"> |
+|---|---|---|---|---|
+
 - **News**: the latest releases of the Delta Apps (the store owner's repos), with release notes.
-- **Delta Apps**: every repo by the store owner (default `Deli5150`, changeable in Settings) that has an APK in its releases. A toggle at the top switches to **Following**: apps from any GitHub repo you follow.
+- **Delta Apps**: every repo (except GitStore itself) by the store owner (default `Deli5150`, changeable in Settings) that has an APK in its releases. A toggle at the top switches to **Following**: apps from any GitHub repo you follow.
 - **Search** (magnifier on the Delta Apps tab): search GitHub, paste `owner/repo` or a link, or enter a username to follow all of their apps.
 - **App page**: icon, name, GET/OPEN/UPDATE, an info strip (stars, downloads, developer, version, size, language, forks, updated), What's New, Version History (install any older APK), README screenshots, About, and Information.
 
