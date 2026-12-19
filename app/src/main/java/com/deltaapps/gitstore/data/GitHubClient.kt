@@ -155,6 +155,20 @@ class GitHubClient(cacheDir: File, private val token: () -> String?) {
             null
         }
 
+    /** A file from raw.githubusercontent.com (doesn't count against the API limit). null if missing. */
+    suspend fun raw(owner: String, repo: String, branch: String, path: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url(rawUrl(owner, repo, branch, path))
+                .header("User-Agent", "GitStore-Android")
+                .build()
+            try {
+                http.newCall(req).execute().use { if (it.isSuccessful) it.body?.bytes() else null }
+            } catch (_: IOException) {
+                null
+            }
+        }
+
     suspend fun tree(fullName: String, branch: String): GhTree? = try {
         decode(get("repos/$fullName/git/trees/$branch?recursive=1"))
     } catch (_: NotFoundException) {

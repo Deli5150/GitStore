@@ -83,10 +83,12 @@ import java.util.Locale
 fun SettingsScreen(vm: StoreViewModel, contentPadding: PaddingValues) {
     val c = Store.colors
     val rate by vm.rate.collectAsState()
-    var owner by rememberSaveable { mutableStateOf(vm.prefs.owner) }
-    var token by rememberSaveable { mutableStateOf(vm.prefs.token.orEmpty()) }
+    // Re-read when Google Sync brings settings from another device.
+    val rev by vm.settingsRev.collectAsState()
+    var owner by rememberSaveable(rev) { mutableStateOf(vm.prefs.owner) }
+    var token by rememberSaveable(rev) { mutableStateOf(vm.prefs.token.orEmpty()) }
     var showToken by remember { mutableStateOf(false) }
-    var prereleases by remember { mutableStateOf(vm.prefs.includePrereleases) }
+    var prereleases by remember(rev) { mutableStateOf(vm.prefs.includePrereleases) }
     val focus = LocalFocusManager.current
     val status = WindowInsets.statusBars.asPaddingValues()
     val context = LocalContext.current
@@ -174,7 +176,7 @@ fun SettingsScreen(vm: StoreViewModel, contentPadding: PaddingValues) {
         item {
             val selfStatus by vm.selfStatus.collectAsState()
             val selfUpdate by vm.selfUpdate.collectAsState()
-            var betas by remember { mutableStateOf(vm.prefs.selfBetas) }
+            var betas by remember(rev) { mutableStateOf(vm.prefs.selfBetas) }
             GroupLabel("GitStore Updates")
             Group {
                 InfoLine("Installed", vm.currentVersion)
@@ -240,7 +242,7 @@ fun SettingsScreen(vm: StoreViewModel, contentPadding: PaddingValues) {
 }
 
 @Composable
-private fun GroupLabel(text: String) {
+internal fun GroupLabel(text: String) {
     Text(
         text.uppercase(), color = Store.colors.secondary, fontSize = 13.sp,
         modifier = Modifier.padding(start = 36.dp, top = 24.dp, bottom = 6.dp),
@@ -248,7 +250,7 @@ private fun GroupLabel(text: String) {
 }
 
 @Composable
-private fun GroupFooter(text: String) {
+internal fun GroupFooter(text: String) {
     Text(
         text, color = Store.colors.secondary, fontSize = 13.sp, lineHeight = 17.sp,
         modifier = Modifier.padding(start = 36.dp, end = 36.dp, top = 6.dp),
@@ -256,7 +258,7 @@ private fun GroupFooter(text: String) {
 }
 
 @Composable
-private fun Group(content: @Composable () -> Unit) {
+internal fun Group(content: @Composable () -> Unit) {
     Column(
         Modifier
             .padding(horizontal = 20.dp)
@@ -267,10 +269,10 @@ private fun Group(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun GroupDivider() = Hairline(Modifier.padding(start = 16.dp))
+internal fun GroupDivider() = Hairline(Modifier.padding(start = 16.dp))
 
 @Composable
-private fun InfoLine(label: String, value: String) {
+internal fun InfoLine(label: String, value: String) {
     val c = Store.colors
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp)) {
         Text(label, color = c.label, fontSize = 17.sp, modifier = Modifier.weight(1f))

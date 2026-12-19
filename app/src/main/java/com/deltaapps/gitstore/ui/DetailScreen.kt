@@ -168,18 +168,20 @@ fun DetailScreen(
 
             item(key = "whats-new") {
                 SectionHeader("What's New", "Version History", onHistory)
+                // Only full releases here; pre-releases are listed in Version History.
+                val release = app.releases.firstOrNull { !it.prerelease } ?: app.latest
                 Column(Modifier.padding(horizontal = 20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Version ${Fmt.version(app.latest.tag)}", color = c.secondary, fontSize = 15.sp)
-                        if (app.latest.prerelease) {
+                        Text("Version ${Fmt.version(release.tag)}", color = c.secondary, fontSize = 15.sp)
+                        if (release.prerelease) {
                             Spacer(Modifier.width(8.dp))
                             Pill("Pre-release")
                         }
                         Spacer(Modifier.weight(1f))
-                        Text(Fmt.ago(app.latest.publishedAt), color = c.secondary, fontSize = 15.sp)
+                        Text(Fmt.ago(release.publishedAt), color = c.secondary, fontSize = 15.sp)
                     }
                     Spacer(Modifier.height(10.dp))
-                    val notes = app.latest.body?.takeIf { it.isNotBlank() } ?: "No release notes."
+                    val notes = release.body?.takeIf { it.isNotBlank() } ?: "No release notes."
                     ExpandableText(rememberMarkdown(notes), collapsedLines = 4)
                 }
                 Spacer(Modifier.height(20.dp))

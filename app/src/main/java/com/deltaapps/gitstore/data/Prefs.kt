@@ -41,4 +41,25 @@ class Prefs(context: Context) {
     fun versionCodeFor(repo: String, tag: String): Long = sp.getLong("vc:${repo.lowercase()}:$tag", -1)
     fun setVersionCode(repo: String, tag: String, code: Long) =
         sp.edit { putLong("vc:${repo.lowercase()}:$tag", code) }
+
+    // Google Sync
+
+    /** The signed-in Google account as JSON, or null when signed out. */
+    var googleAccount: String?
+        get() = sp.getString("google_account", null)
+        set(value) = sp.edit { putString("google_account", value) }
+
+    /** When a synced setting last changed on this device (or was taken from the cloud). */
+    var syncChangedAt: Long
+        get() = sp.getLong("sync_changed_at", 0)
+        set(value) = sp.edit { putLong("sync_changed_at", value) }
+
+    /** Last successful sync, for display. */
+    var syncLastSynced: Long
+        get() = sp.getLong("sync_last", 0)
+        set(value) = sp.edit { putLong("sync_last", value) }
+
+    var syncFileId: String?
+        get() = sp.getString("sync_file", null)
+        set(value) = sp.edit { putString("sync_file", value) }
 }
