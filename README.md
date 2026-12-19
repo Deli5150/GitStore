@@ -31,7 +31,7 @@ Google only lets a signed app use Drive if its package name and signing key are 
    - release: `keytool -list -v -keystore ~/.android/gitstore-release.keystore -alias gitstore`
    - debug: `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`
 
-The app needs no client ID or secret in code. Until this is done, signing in shows "Google Sync isn't set up for this build".
+The app needs no client ID or secret in code. The consent screen links to the [home page](https://deli5150.github.io/GitStore/) and [privacy policy](https://deli5150.github.io/GitStore/privacy.html), served by GitHub Pages from `docs/`. Until this is done, signing in shows "Google Sync isn't set up for this build".
 
 ## GitHub rate limits
 Without a token GitHub allows 60 API requests an hour per IP. GitStore keeps responses fresh locally (10 min for releases, 6 h for READMEs and file trees), reads READMEs from raw.githubusercontent.com (free), and saves a snapshot so the store opens instantly and keeps working when limited. Pull to refresh forces a recheck. Add a personal access token (no scopes needed) in Settings for 5,000/hour.

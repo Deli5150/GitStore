@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitStore Privacy Policy</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <a href="./"><img src="icon.svg" alt="GitStore icon"></a>
+    <div>
+      <h1>Privacy Policy</h1>
+      <div class="muted">GitStore for Android · Last updated December 19, 2026</div>
+    </div>
+  </header>
+
+  <p>GitStore is an open-source Android app that lists and installs apps from GitHub releases. It has no servers of its
+  own, no accounts of its own, no ads and no analytics. This policy explains what data the app handles and where it goes.</p>
+
+  <h2>Data stored on your device</h2>
+  <p>GitStore keeps its settings on your phone: the GitHub user whose apps it lists, an optional GitHub access token you
+  enter, your update preferences, and the list of GitHub repositories you follow. It also caches GitHub responses,
+  app icons and downloaded APK files. All of this stays on your device unless you turn on Google Sync, and is removed
+  when you uninstall GitStore or clear its storage.</p>
+
+  <h2>GitHub</h2>
+  <p>To show apps, GitStore requests public repository, release and README information directly from GitHub
+  (api.github.com, raw.githubusercontent.com and github.com). If you add a GitHub access token, it is sent only to
+  GitHub to authenticate those requests. GitHub's handling of these requests is covered by the
+  <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a>.</p>
+
+  <h2>Google Sync (optional)</h2>
+  <p>If you choose to sign in with Google, GitStore requests access to:</p>
+  <div class="card">
+    <ul>
+      <li><strong>Your email address, name and profile picture</strong>, to show which account is signed in on the Account page.</li>
+      <li><strong>Its own app-data folder in your Google Drive</strong> (<code>drive.appdata</code>), to store one file,
+        <code>gitstore-sync.json</code>, containing your GitStore settings (including your GitHub token if you entered one)
+        and the list of repositories you follow.</li>
+    </ul>
+  </div>
+  <p>This data is sent only between your device and Google. GitStore cannot see any other files in your Google Drive,
+  and the app-data folder is hidden from the Drive interface. The developer of GitStore never receives, stores or shares
+  your Google data, and it is not used for advertising or sold to anyone.</p>
+  <p>GitStore's use and transfer of information received from Google APIs adheres to the
+  <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
+  including the Limited Use requirements.</p>
+
+  <h2>Deleting your data</h2>
+  <ul>
+    <li>Sign out on GitStore's Account page to stop syncing. Your settings stay on the device.</li>
+    <li>To delete the synced file, open Google Drive on the web, go to <em>Settings → Manage apps → GitStore → Options →
+      Delete hidden app data</em>.</li>
+    <li>To remove GitStore's access to your Google account, visit
+      <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a>.</li>
+    <li>Uninstalling GitStore deletes everything it stored on your device.</li>
+  </ul>
+
+  <h2>Installing apps</h2>
+  <p>APK files are downloaded from GitHub and installed through Android's system installer, which asks for your
+  confirmation. GitStore reads the list of installed apps only to show whether an app is installed or has an update.</p>
+
+  <h2>Children</h2>
+  <p>GitStore is not directed at children under 13 and does not knowingly collect their personal information.</p>
+
+  <h2>Changes and contact</h2>
+  <p>Changes to this policy will be posted on this page. Questions can be asked by opening an issue at
+  <a href="https://github.com/Deli5150/GitStore/issues">github.com/Deli5150/GitStore/issues</a>.</p>
+
+  <footer><a href="./">GitStore home</a></footer>
+</main>
+</body>
+</html>
