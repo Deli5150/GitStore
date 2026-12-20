@@ -249,14 +249,22 @@ fun ExpandableText(
 ) {
     val c = Store.colors
     var expanded by remember(text) { mutableStateOf(false) }
-    var overflows by remember(text) { mutableStateOf(false) }
+    // While collapsed, lay out only the start: long notes would otherwise be measured in full
+    // every time the card scrolls into view.
+    val preview = remember(text, collapsedLines) {
+        val limit = collapsedLines * 160
+        if (text.length <= limit) text
+        else text.subSequence(0, text.lastIndexOf('\n', limit).takeIf { it > limit / 2 } ?: limit)
+    }
+    val truncated = preview.length < text.length
+    var overflows by remember(text) { mutableStateOf(truncated) }
     Box(modifier.fillMaxWidth().animateContentSize()) {
         Text(
-            text,
+            if (expanded) text else preview,
             style = TextStyle(color = c.label, fontSize = 15.sp, lineHeight = 21.sp),
             maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
             overflow = TextOverflow.Clip,
-            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
+            onTextLayout = { if (!expanded) overflows = truncated || it.hasVisualOverflow },
         )
         if (overflows && !expanded) {
             Text(
@@ -283,10 +291,10 @@ fun AppRow(app: StoreApp, vm: StoreViewModel, onOpen: () -> Unit, showDivider: B
     LaunchedEffect(app.key) { vm.ensureExtras(app) }
     val extrasMap by vm.extras.collectAsState()
     val downloads by vm.downloads.collectAsState()
-    val tick by vm.tick.collectAsState()
     val extras = extrasMap[app.key]
-    val status = remember(app, tick) { vm.statusOf(app) }
-    val installedIcon = remember(app.key, tick) { vm.installedIcon(app.key) }
+    val install = vm.installs.collectAsState().value[app.key]
+    val status = install?.status ?: InstallStatus.NotInstalled
+    val installedIcon = install?.icon
     val name = app.displayName(extras)
 
     Column(

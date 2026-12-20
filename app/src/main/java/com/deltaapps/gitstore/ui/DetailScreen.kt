@@ -80,12 +80,12 @@ fun DetailScreen(
     LaunchedEffect(app.key) { vm.ensureExtras(app) }
     val extrasMap by vm.extras.collectAsState()
     val downloads by vm.downloads.collectAsState()
-    val tick by vm.tick.collectAsState()
     val following by vm.following.collectAsState()
     val extras = extrasMap[app.key]
     val name = app.displayName(extras)
-    val status = remember(app, tick) { vm.statusOf(app) }
-    val installedIcon = remember(app.key, tick) { vm.installedIcon(app.key) }
+    val install = vm.installs.collectAsState().value[app.key]
+    val status = install?.status ?: InstallStatus.NotInstalled
+    val installedIcon = install?.icon
     val download = downloads[app.key]
     val isFollowed = remember(following, app.key) { vm.isFollowed(app.key) }
     val isOwnerApp = vm.isOwnerApp(app.key)

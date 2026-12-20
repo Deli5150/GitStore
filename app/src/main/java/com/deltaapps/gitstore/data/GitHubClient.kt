@@ -49,8 +49,30 @@ class GitHubClient(cacheDir: File, private val token: () -> String?) {
     private fun ttlFor(path: String): Int = when {
         path.endsWith("/rate_limit") || path.endsWith(".atom") -> 0
         path.lowercase().contains("/readme") || path.contains("/git/trees/") -> 6 * 3600
-        Regex("^/users/[^/]+$").matches(path) -> 6 * 3600
+        USER.matches(path) -> 6 * 3600
+        // Repo details (stars, description): plenty fresh for a store page.
+        REPO.matches(path) -> 6 * 3600
+        // Release lists are re-checked against the free release feed, so they can live long.
+        path.endsWith("/releases") -> 6 * 3600
+        path.endsWith("/repos") -> 30 * 60
         else -> 10 * 60
+    }
+
+    /** Requests left this hour and when that resets (epoch seconds), from GitHub's headers. */
+    @Volatile var remaining: Int? = null
+        private set
+    @Volatile private var resetAt: Long = 0
+
+    private fun track(r: Response) {
+        val net = r.networkResponse ?: return
+        net.header("x-ratelimit-remaining")?.toIntOrNull()?.let { remaining = it }
+        net.header("x-ratelimit-reset")?.toLongOrNull()?.let { resetAt = it }
+    }
+
+    /** Nearly out of requests: keep the last few for things the user asks for directly. */
+    private fun conserving(): Boolean {
+        val left = remaining ?: return false
+        return left <= RESERVE && System.currentTimeMillis() / 1000 < resetAt
     }
 
     val json = Json {
@@ -74,6 +96,7 @@ class GitHubClient(cacheDir: File, private val token: () -> String?) {
 
     /** [force] revalidates with GitHub instead of using a fresh cached copy. */
     suspend fun get(path: String, force: Boolean = false): String = withContext(Dispatchers.IO) {
+        if (conserving() && !force) cached(path)?.let { return@withContext it }
         val response = try {
             http.newCall(request(path, if (force) CacheControl.Builder().noCache().build() else null)).execute()
         } catch (e: IOException) {
@@ -81,6 +104,7 @@ class GitHubClient(cacheDir: File, private val token: () -> String?) {
                 ?: throw GitHubException("You're offline. Check your connection and try again.")
         }
         response.use { r ->
+            track(r)
             val body = r.body?.string().orEmpty()
             when {
                 r.isSuccessful -> body
@@ -127,6 +151,11 @@ class GitHubClient(cacheDir: File, private val token: () -> String?) {
 
     suspend fun releases(fullName: String, force: Boolean = false): List<GhRelease> =
         decode(get("repos/$fullName/releases?per_page=50", force))
+
+    /** The saved release list, without any network request. null if there isn't one. */
+    suspend fun releasesCached(fullName: String): List<GhRelease>? = withContext(Dispatchers.IO) {
+        cached("repos/$fullName/releases?per_page=50")?.let { runCatching { decode<List<GhRelease>>(it) }.getOrNull() }
+    }
 
     suspend fun readme(fullName: String): GhContent? = try {
         decode(get("repos/$fullName/readme"))
@@ -229,5 +258,8 @@ class GitHubClient(cacheDir: File, private val token: () -> String?) {
 
     companion object {
         const val API = "https://api.github.com"
+        private const val RESERVE = 8
+        private val USER = Regex("^/users/[^/]+$")
+        private val REPO = Regex("^/repos/[^/]+/[^/]+$")
     }
 }

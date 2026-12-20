@@ -54,6 +54,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -85,6 +87,9 @@ sealed interface UiEvent {
 data class SyncStatus(val busy: Boolean = false, val error: String? = null, val lastSynced: Long = 0)
 
 enum class InstallStatus { NotInstalled, Installed, UpdateAvailable }
+
+/** Installed state and icon for one app, worked out off the main thread. */
+data class InstallInfo(val status: InstallStatus, val icon: ImageBitmap?)
 
 /** The installed copy was signed with another key; it must be uninstalled first. */
 data class SignatureConflict(val appName: String, val pkg: String, val file: File)
@@ -119,6 +124,14 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     /** Bumped whenever installed packages may have changed (on resume). */
     private val _tick = MutableStateFlow(0)
     val tick = _tick.asStateFlow()
+
+    /**
+     * GET / OPEN / UPDATE state and installed icon for every listed app. Asking the package
+     * manager is slow, so this is computed in the background and list rows only read it;
+     * doing it while composing rows made scrolling stutter.
+     */
+    private val _installs = MutableStateFlow<Map<String, InstallInfo>>(emptyMap())
+    val installs = _installs.asStateFlow()
 
     private val _refreshing = MutableStateFlow(false)
     val refreshing = _refreshing.asStateFlow()
@@ -216,6 +229,13 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         restoreSnapshot()
+        viewModelScope.launch {
+            combine(_home, _following, _extras, _tick) { _, _, _, _ -> }
+                .collectLatest {
+                    delay(80) // coalesce bursts (several READMEs arriving at once)
+                    _installs.value = withContext(Dispatchers.Default) { computeInstalls() }
+                }
+        }
         viewModelScope.launch(Dispatchers.IO) { installer.pruneOld() }
         refreshAll(force = false)
         checkSelfUpdate()
@@ -384,8 +404,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _selfStatus.value = "Checking…"
             try {
-                val repo = github.repo(SELF_REPO, force = manual)
-                val releases = github.releases(SELF_REPO, force = manual)
+                val repo = github.repo(SELF_REPO)
+                val releases = releasesFor(SELF_REPO, force = manual)
                 val latest = StoreBuilder.build(repo, releases, prefs.selfBetas)
                 if (latest != null && Versions.compare(latest.latest.tag, currentVersion) > 0) {
                     _selfUpdate.value = latest
@@ -473,9 +493,33 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun buildApp(repo: GhRepo, force: Boolean = false): StoreApp? {
-        val releases = gate.withPermit { github.releases(repo.fullName, force) }
-        return StoreBuilder.build(repo, releases, prefs.includePrereleases)
+    private suspend fun buildApp(repo: GhRepo, force: Boolean = false): StoreApp? =
+        StoreBuilder.build(repo, releasesFor(repo.fullName, force), prefs.includePrereleases)
+
+    /**
+     * A repo's releases, spending a GitHub API request only when needed. GitHub's release feed
+     * (github.com/owner/repo/releases.atom) is free and changes whenever a release is added or
+     * edited; while it's unchanged, the saved copy is used. Saved copies are still refreshed
+     * every few hours (every hour on pull-to-refresh) so download counts don't go stale.
+     */
+    private suspend fun releasesFor(key: String, force: Boolean): List<GhRelease> {
+        val sig = github.feed("https://github.com/$key/releases.atom")?.let { Feeds.signature(Feeds.entries(it)) }
+        val now = System.currentTimeMillis()
+        val fetchedAt = prefs.releasesFetchedAt(key)
+        // Never timed (data saved by an older GitStore): trust it while the feed agrees.
+        val age = if (fetchedAt == 0L) 0L else now - fetchedAt
+        val maxAge = if (force) RELEASES_FORCED_MAX_AGE_MS else RELEASES_MAX_AGE_MS
+        if (sig != null && sig == prefs.feedSignature(key) && age in 0 until maxAge) {
+            github.releasesCached(key)?.let {
+                if (fetchedAt == 0L) prefs.setReleasesFetchedAt(key, now)
+                return it
+            }
+        }
+        // Feed changed (or unreadable): ask the API.
+        val releases = gate.withPermit { github.releases(key, force = force || sig != null) }
+        if (sig != null) prefs.setFeedSignature(key, sig)
+        prefs.setReleasesFetchedAt(key, System.currentTimeMillis())
+        return releases
     }
 
     private suspend fun loadHome(force: Boolean = false) {
@@ -533,7 +577,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         val loaded = keys.map { key ->
             async {
                 try {
-                    val repo = gate.withPermit { github.repo(key, force) }
+                    // Repo details (stars, description) are cached for hours; releases are what matter.
+                    val repo = gate.withPermit { github.repo(key) }
                     val built = buildApp(repo, force)
                     FollowEntry(key, built, if (built == null) "No APK in this repo's releases." else null)
                 } catch (e: CancellationException) {
@@ -761,6 +806,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                 if (built == null) emit("${repo.fullName} has no APK in its releases.")
                 else {
                     synchronized(previews) { previews[key.lowercase()] = built }
+                    _tick.update { it + 1 }
                     onReady(built)
                 }
             } catch (e: CancellationException) {
@@ -799,7 +845,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * While GitStore is on screen, watch for changes every minute so the store never shows
      * stale releases. GitHub's release and activity feeds are free (not API calls); the API is
-     * only asked for the repos that actually changed, plus the owner's repo list every 5 minutes.
+     * only asked for the repos that actually changed, plus the owner's repo list every 30 minutes.
      */
     fun startLive() {
         if (liveJob?.isActive == true) return
@@ -892,7 +938,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Fetches one repo's info and releases from the API and puts them in the lists. */
     private suspend fun reloadRepo(key: String, isHome: Boolean): Boolean = try {
-        val repo = gate.withPermit { github.repo(key, force = true) }
+        val repo = ownerRepos.firstOrNull { it.fullName.equals(key, true) } ?: gate.withPermit { github.repo(key) }
         val built = buildApp(repo, force = true)
         if (isHome) {
             (_home.value as? Load.Ready)?.value?.let { apps ->
@@ -976,6 +1022,19 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             val pkg = installedPackage(key) ?: return@getOrPut null
             installer.appIcon(pkg)?.let { runCatching { it.toBitmap(192, 192).asImageBitmap() }.getOrNull() }
         }
+    }
+
+    private fun computeInstalls(): Map<String, InstallInfo> {
+        val apps = (home.value as? Load.Ready)?.value.orEmpty() +
+            _following.value.mapNotNull { it.app } +
+            synchronized(previews) { previews.values.toList() }
+        val out = HashMap<String, InstallInfo>()
+        for (a in apps) {
+            if (a.key in out) continue
+            out[a.key] = runCatching { InstallInfo(statusOf(a), installedIcon(a.key)) }
+                .getOrDefault(InstallInfo(InstallStatus.NotInstalled, null))
+        }
+        return out
     }
 
     private fun packagesChanged() {
@@ -1064,7 +1123,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         if (_account.value != null && System.currentTimeMillis() - _sync.value.lastSynced > 10 * 60_000) {
             syncNow(interactive = false)
         }
-        packagesChanged()
+        // Re-check installed versions; icons stay cached (the package receiver clears them on changes).
+        labelIndex = null
+        _tick.update { it + 1 }
         val pending = pendingInstall ?: return
         val blocker = pending.afterUninstallOf
         if (blocker != null) {
@@ -1189,6 +1250,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val LIVE_INTERVAL_MS = 60_000L
-        const val REPO_LIST_INTERVAL_MS = 5 * 60_000L
+        const val REPO_LIST_INTERVAL_MS = 30 * 60_000L
+        const val RELEASES_MAX_AGE_MS = 6 * 3600_000L
+        const val RELEASES_FORCED_MAX_AGE_MS = 3600_000L
     }
 }

@@ -60,6 +60,10 @@ class Prefs(context: Context) {
     fun packageFor(repo: String): String? = sp.getString("pkg:${repo.lowercase()}", null)
     fun setPackage(repo: String, pkg: String) = sp.edit { putString("pkg:${repo.lowercase()}", pkg) }
 
+    /** When a repo's releases were last fetched from the API. */
+    fun releasesFetchedAt(repo: String): Long = sp.getLong("rfetch:${repo.lowercase()}", 0)
+    fun setReleasesFetchedAt(repo: String, at: Long) = sp.edit { putLong("rfetch:${repo.lowercase()}", at) }
+
     /** Fingerprint of a repo's releases feed when we last loaded its releases. */
     fun feedSignature(repo: String): String? = sp.getString("feed:${repo.lowercase()}", null)
     fun setFeedSignature(repo: String, sig: String) = sp.edit { putString("feed:${repo.lowercase()}", sig) }

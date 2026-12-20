@@ -144,6 +144,16 @@ fun NewsScreen(
     val state by vm.home.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
     val today = remember { LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault())) }
+    // Built once per data change, not on every pass over the list.
+    val feed = remember(state) {
+        (state as? Load.Ready)?.value.orEmpty()
+            .flatMap { app ->
+                app.releases.filter { it.apks.isNotEmpty() }.take(6)
+                    .map { NewsItem(app, it, it.tag == app.latest.tag) }
+            }
+            .sortedByDescending { it.release.publishedAt.orEmpty() }
+            .take(30)
+    }
 
     PullToRefreshBox(
         isRefreshing = refreshing && state is Load.Ready,
@@ -169,13 +179,6 @@ fun NewsScreen(
                             CenterMessage("No news yet", "Releases of ${vm.prefs.owner}'s Android apps will show up here.")
                         }
                     } else {
-                        val feed = apps
-                            .flatMap { app ->
-                                app.releases.filter { it.apks.isNotEmpty() }.take(6)
-                                    .map { NewsItem(app, it, it.tag == app.latest.tag) }
-                            }
-                            .sortedByDescending { it.release.publishedAt.orEmpty() }
-                            .take(30)
                         item(key = "featured") { FeaturedCard(apps.first(), vm) { onOpen(apps.first()) } }
                         item(key = "updates-header") { SectionHeader("Latest Updates") }
                         items(feed, key = { "${it.app.key}@${it.release.tag}" }) { item ->
@@ -195,11 +198,11 @@ private fun NewsCard(item: NewsItem, vm: StoreViewModel, onOpen: () -> Unit) {
     LaunchedEffect(app.key) { vm.ensureExtras(app) }
     val extrasMap by vm.extras.collectAsState()
     val downloads by vm.downloads.collectAsState()
-    val tick by vm.tick.collectAsState()
     val extras = extrasMap[app.key]
     val name = app.displayName(extras)
-    val installedIcon = remember(app.key, tick) { vm.installedIcon(app.key) }
-    val status = remember(app, tick) { vm.statusOf(app) }
+    val install = vm.installs.collectAsState().value[app.key]
+    val status = install?.status ?: InstallStatus.NotInstalled
+    val installedIcon = install?.icon
 
     Column(
         Modifier
@@ -253,12 +256,12 @@ private fun FeaturedCard(app: StoreApp, vm: StoreViewModel, onOpen: () -> Unit) 
     LaunchedEffect(app.key) { vm.ensureExtras(app) }
     val extrasMap by vm.extras.collectAsState()
     val downloads by vm.downloads.collectAsState()
-    val tick by vm.tick.collectAsState()
     val extras = extrasMap[app.key]
     val name = app.displayName(extras)
     val shot = extras?.screenshots?.let { s -> s.firstOrNull { it.mobile } ?: s.firstOrNull() }
-    val status = remember(app, tick) { vm.statusOf(app) }
-    val installedIcon = remember(app.key, tick) { vm.installedIcon(app.key) }
+    val install = vm.installs.collectAsState().value[app.key]
+    val status = install?.status ?: InstallStatus.NotInstalled
+    val installedIcon = install?.icon
     val (a, b) = tileColors(name)
     val shape = RoundedCornerShape(20.dp)
 

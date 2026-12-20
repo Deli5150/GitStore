@@ -80,15 +80,24 @@ object Markdown {
         """\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\[([^\]]+)]\(([^)\s]+)(?:\s+"[^"]*")?\)|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])|(https?://[^\s)<>]+)""",
     )
 
+    // Compiled once: building these on every call was a large part of rendering time.
+    private val HTML_COMMENT = Regex("<!--[\\s\\S]*?-->")
+    private val HTML_BR = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+    private val HTML_H = Regex("<h[1-6][^>]*>", RegexOption.IGNORE_CASE)
+    private val HTML_BLOCK_END = Regex("</(p|div|h[1-6]|li|ul|ol|details|summary|table|tr)>", RegexOption.IGNORE_CASE)
+    private val HTML_LI = Regex("<li[^>]*>", RegexOption.IGNORE_CASE)
+    private val HTML_CELL = Regex("<td[^>]*>|<th[^>]*>", RegexOption.IGNORE_CASE)
+    private val HTML_TAG = Regex("<[^>]+>")
+
     private fun preprocess(md: String): String = md
         .replace("\r\n", "\n")
-        .replace(Regex("<!--[\\s\\S]*?-->"), "")
-        .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("<h[1-6][^>]*>", RegexOption.IGNORE_CASE), "\n### ")
-        .replace(Regex("</(p|div|h[1-6]|li|ul|ol|details|summary|table|tr)>", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("<li[^>]*>", RegexOption.IGNORE_CASE), "\n- ")
-        .replace(Regex("<td[^>]*>|<th[^>]*>", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("<[^>]+>"), "")
+        .replace(HTML_COMMENT, "")
+        .replace(HTML_BR, "\n")
+        .replace(HTML_H, "\n### ")
+        .replace(HTML_BLOCK_END, "\n")
+        .replace(HTML_LI, "\n- ")
+        .replace(HTML_CELL, " ")
+        .replace(HTML_TAG, "")
         .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
         .replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ")
 
@@ -190,15 +199,23 @@ object Markdown {
         return out.subSequence(0, end)
     }
 
+    private val COMPARE_URL = Regex("""github\.com/[^/]+/[^/]+/compare/(.+)$""")
+
     private fun prettyUrl(url: String): String {
-        val compare = Regex("""github\.com/[^/]+/[^/]+/compare/(.+)$""").find(url)
+        val compare = COMPARE_URL.find(url)
         if (compare != null) return compare.groupValues[1]
         return url.removePrefix("https://").removePrefix("http://").removeSuffix("/")
     }
 }
 
+/** Rendered markdown, kept across list items scrolling in and out of view. */
+private val markdownCache = android.util.LruCache<Pair<String, Boolean>, AnnotatedString>(96)
+
 @Composable
 fun rememberMarkdown(md: String): AnnotatedString {
     val c = Store.colors
-    return remember(md, c.dark) { Markdown.render(md, c.accent, c.fill) }
+    return remember(md, c.dark) {
+        val key = md to c.dark
+        markdownCache.get(key) ?: Markdown.render(md, c.accent, c.fill).also { markdownCache.put(key, it) }
+    }
 }
