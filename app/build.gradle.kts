@@ -13,8 +13,8 @@ android {
         applicationId = "com.deltaapps.gitstore"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.0-beta.9"
+        versionCode = 10
+        versionName = "1.0.0-beta.10"
     }
 
     // Release signing: set GITSTORE_RELEASE_* in ~/.gradle/gradle.properties.

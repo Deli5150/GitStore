@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.deltaapps.gitstore.data.GhRelease
+import com.deltaapps.gitstore.data.SELF_REPO
 import com.deltaapps.gitstore.data.GhRepo
 import com.deltaapps.gitstore.data.StoreApp
 import java.time.LocalDate
@@ -128,7 +129,7 @@ fun SelfUpdateBanner(vm: StoreViewModel) {
     }
 }
 
-/** A release of one of the store owner's apps, for the News feed. */
+/** A release of one of the store owner's apps or a followed app, for the News feed. */
 private data class NewsItem(val app: StoreApp, val release: GhRelease, val isLatest: Boolean)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -142,11 +143,14 @@ fun NewsScreen(
 ) {
     val c = Store.colors
     val state by vm.home.collectAsState()
+    val following by vm.following.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
     val today = remember { LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault())) }
     // Built once per data change, not on every pass over the list.
-    val feed = remember(state) {
-        (state as? Load.Ready)?.value.orEmpty()
+    val feed = remember(state, following) {
+        ((state as? Load.Ready)?.value.orEmpty() + following.mapNotNull { it.app })
+            .distinctBy { it.key.lowercase() }
+            .filterNot { it.key.equals(SELF_REPO, ignoreCase = true) }
             .flatMap { app ->
                 app.releases.filter { it.apks.isNotEmpty() }.take(6)
                     .map { NewsItem(app, it, it.tag == app.latest.tag) }
@@ -174,12 +178,12 @@ fun NewsScreen(
                 is Load.Error -> item(key = "error") { CenterMessage("Can't load news", s.message, "Try Again", vm::refresh) }
                 is Load.Ready -> {
                     val apps = s.value
-                    if (apps.isEmpty()) {
+                    if (feed.isEmpty()) {
                         item(key = "empty") {
-                            CenterMessage("No news yet", "Releases of ${vm.prefs.owner}'s Android apps will show up here.")
+                            CenterMessage("No news yet", "Releases of ${vm.prefs.owner}'s Android apps and the apps you follow will show up here.")
                         }
                     } else {
-                        item(key = "featured") { FeaturedCard(apps.first(), vm) { onOpen(apps.first()) } }
+                        if (apps.isNotEmpty()) item(key = "featured") { FeaturedCard(apps.first(), vm) { onOpen(apps.first()) } }
                         item(key = "updates-header") { SectionHeader("Latest Updates") }
                         items(feed, key = { "${it.app.key}@${it.release.tag}" }) { item ->
                             NewsCard(item, vm) { onOpen(item.app) }
