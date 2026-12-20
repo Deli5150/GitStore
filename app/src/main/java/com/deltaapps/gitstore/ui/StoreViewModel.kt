@@ -999,13 +999,20 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     fun statusOf(storeApp: StoreApp): InstallStatus {
         val pkg = installedPackage(storeApp) ?: return InstallStatus.NotInstalled
         val info = installer.installed(pkg) ?: return InstallStatus.NotInstalled
+        val installedName = info.versionName.orEmpty()
+        if (isBetaBuild(storeApp, installedName)) {
+            // On a beta: only the newest full release counts as an update, and only if it's newer.
+            val stable = storeApp.releases.firstOrNull { !it.prerelease && it.apks.isNotEmpty() }
+                ?: return InstallStatus.Installed
+            return if (Versions.compare(installedName, stable.tag) < 0) InstallStatus.UpdateAvailable
+            else InstallStatus.Installed
+        }
         val latest = storeApp.latest
         val expected = if (prefs.packageFor(storeApp.key) == pkg) prefs.versionCodeFor(storeApp.key, latest.tag) else -1
         if (expected > 0) {
             return if (PackageInfoCompat.getLongVersionCode(info) >= expected) InstallStatus.Installed
             else InstallStatus.UpdateAvailable
         }
-        val installedName = info.versionName.orEmpty()
         val upToDate = if (installedName.any(Char::isDigit) && latest.tag.any(Char::isDigit)) {
             // Newer than the latest listed release (say, a beta) also counts as up to date.
             Versions.compare(installedName, latest.tag) >= 0
@@ -1015,6 +1022,13 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             published == null || info.lastUpdateTime >= published
         }
         return if (upToDate) InstallStatus.Installed else InstallStatus.UpdateAvailable
+    }
+
+    /** True when the installed build is a beta: a "-beta"-style version name, or one matching a pre-release tag. */
+    private fun isBetaBuild(storeApp: StoreApp, installedName: String): Boolean {
+        if (installedName.none(Char::isDigit)) return false
+        if (Versions.isPrerelease(installedName)) return true
+        return storeApp.releases.any { it.prerelease && it.tag.any(Char::isDigit) && Versions.compare(installedName, it.tag) == 0 }
     }
 
     fun installedIcon(key: String): ImageBitmap? = synchronized(iconCache) {

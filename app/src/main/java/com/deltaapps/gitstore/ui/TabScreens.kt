@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -245,6 +246,32 @@ fun SettingsScreen(vm: StoreViewModel, contentPadding: PaddingValues) {
         }
 
         item {
+            val context = LocalContext.current
+            Group {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable {
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "GitStore")
+                                putExtra(
+                                    android.content.Intent.EXTRA_TEXT,
+                                    "Check out GitStore, an app store for Android apps on GitHub. Download it here: $SHARE_URL",
+                                )
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "Share GitStore"))
+                        }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Share GitStore", color = c.accent, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.Share, null, tint = c.accent)
+                }
+            }
+            GroupFooter("Send a friend a link to download GitStore.")
+        }
+
+        item {
             GroupLabel("Storage")
             Group {
                 Text(
@@ -355,3 +382,5 @@ private fun FieldRow(
 }
 
 // endregion
+
+private const val SHARE_URL = "https://github.com/$SELF_REPO/releases"

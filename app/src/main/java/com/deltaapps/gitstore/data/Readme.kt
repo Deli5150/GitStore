@@ -220,6 +220,9 @@ object Versions {
         return main.split('.').map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 } to pre
     }
 
+    /** "1.2.0-beta.3" → true, "1.2.0" → false. */
+    fun isPrerelease(v: String): Boolean = split(v).second != null
+
     fun compare(a: String, b: String): Int {
         val (am, ap) = split(a)
         val (bm, bp) = split(b)

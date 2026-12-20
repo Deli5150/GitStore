@@ -168,7 +168,7 @@ fun DetailScreen(
 
             item(key = "whats-new") {
                 SectionHeader("What's New", "Version History", onHistory)
-                // Only full releases here; pre-releases are listed in Version History.
+                // Only full releases here, unless the app has nothing but betas.
                 val release = app.releases.firstOrNull { !it.prerelease } ?: app.latest
                 Column(Modifier.padding(horizontal = 20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -419,7 +419,9 @@ fun HistoryScreen(
         }
         LazyColumn(contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 24.dp)) {
             item { LargeTitle("Version History") }
-            itemsIndexed(app.releases, key = { _, r -> r.tag }) { _, release ->
+            // Full releases only; betas show up only for apps that have no full release yet.
+            val releases = app.releases.filter { !it.prerelease }.ifEmpty { app.releases }
+            itemsIndexed(releases, key = { _, r -> r.tag }) { _, release ->
                 ReleaseItem(release, busy != null) { asset -> vm.download(app, release, asset) }
             }
         }
