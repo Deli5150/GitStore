@@ -9,7 +9,7 @@ An App Store app for installing APKs straight from GitHub releases.
 | <img src="docs/screenshots/android-news.png" width="180" alt="News"> | <img src="docs/screenshots/android-apps.png" width="180" alt="Delta Apps"> | <img src="docs/screenshots/android-app-page.png" width="180" alt="App page"> | <img src="docs/screenshots/android-search.png" width="180" alt="Search"> | <img src="docs/screenshots/android-settings.png" width="180" alt="Settings"> |
 |---|---|---|---|---|
 
-- **News**: the latest releases of the Delta Apps (the store owner's repos), with release notes.
+- **News**: the latest releases of the Delta Apps (the store owner's repos) and the apps you follow, with release notes.
 - **Delta Apps**: every repo (except GitStore itself) by the store owner (default `Deli5150`, changeable in Settings) that has an APK in its releases. A toggle at the top switches to **Following**: apps from any GitHub repo you follow.
 - **Icons**: GitStore reads each app's `AndroidManifest.xml` and draws its real launcher icon, including adaptive and vector icons, before falling back to an icon in the README or repo.
 - **Google Sync** (profile picture on the News tab): sign in with Google to back up settings and followed apps to a private file in Google Drive's hidden app-data folder, and restore them on other devices.
