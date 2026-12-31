@@ -86,7 +86,8 @@ sealed interface UiEvent {
 
 data class SyncStatus(val busy: Boolean = false, val error: String? = null, val lastSynced: Long = 0)
 
-enum class InstallStatus { NotInstalled, Installed, UpdateAvailable }
+/** Unavailable: the repo has no APK to install; its button opens it on GitHub. */
+enum class InstallStatus { NotInstalled, Installed, UpdateAvailable, Unavailable }
 
 /** Installed state and icon for one app, worked out off the main thread. */
 data class InstallInfo(val status: InstallStatus, val icon: ImageBitmap?)
@@ -132,6 +133,15 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
      */
     private val _installs = MutableStateFlow<Map<String, InstallInfo>>(emptyMap())
     val installs = _installs.asStateFlow()
+
+    /** The Delta Apps list includes the owner's repos without an APK. */
+    private val _showAllRepos = MutableStateFlow(prefs.showAllRepos)
+    val showAllRepos = _showAllRepos.asStateFlow()
+
+    fun setShowAllRepos(value: Boolean) {
+        prefs.showAllRepos = value
+        _showAllRepos.value = value
+    }
 
     private val _refreshing = MutableStateFlow(false)
     val refreshing = _refreshing.asStateFlow()
@@ -407,9 +417,10 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                 val repo = github.repo(SELF_REPO)
                 val releases = releasesFor(SELF_REPO, force = manual)
                 val latest = StoreBuilder.build(repo, releases, prefs.selfBetas)
-                if (latest != null && Versions.compare(latest.latest.tag, currentVersion) > 0) {
+                val tag = latest?.latest?.tag
+                if (latest != null && tag != null && Versions.compare(tag, currentVersion) > 0) {
                     _selfUpdate.value = latest
-                    _selfStatus.value = "Version ${Fmt.version(latest.latest.tag)} is available"
+                    _selfStatus.value = "Version ${Fmt.version(tag)} is available"
                 } else {
                     _selfUpdate.value = null
                     _selfStatus.value = "GitStore is up to date"
@@ -433,7 +444,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     fun installSelfUpdate() {
         val update = _selfUpdate.value ?: return
         if (_downloads.value[update.key] is DlState.Downloading) cancelDownload(update.key)
-        else download(update, update.latest, update.apk)
+        else download(update, update.latest ?: return, update.apk ?: return)
     }
 
     // endregion
@@ -441,7 +452,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     // region Snapshot
 
     private fun rebuild(saved: SavedApp): StoreApp? =
-        StoreBuilder.build(saved.repo, saved.releases, prefs.includePrereleases)
+        StoreBuilder.build(saved.repo, saved.releases, prefs.includePrereleases, requireApk = false)
 
     /** Show the last known store immediately, before the network answers. */
     private fun restoreSnapshot() {
@@ -494,7 +505,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun buildApp(repo: GhRepo, force: Boolean = false): StoreApp? =
-        StoreBuilder.build(repo, releasesFor(repo.fullName, force), prefs.includePrereleases)
+        StoreBuilder.build(repo, releasesFor(repo.fullName, force), prefs.includePrereleases, requireApk = false)
 
     /**
      * A repo's releases, spending a GitHub API request only when needed. GitHub's release feed
@@ -543,7 +554,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }.awaitAll().filterNotNull()
-                    .sortedByDescending { it.latest.publishedAt.orEmpty() }
+                    .sortedByDescending { it.updatedAt.orEmpty() }
                 val err = firstError
                 val previous = (_home.value as? Load.Ready)?.value.orEmpty()
                 _home.value = when {
@@ -552,7 +563,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                     previous.isNotEmpty() -> {
                         if (force) emit(err.message ?: "Couldn't refresh everything.")
                         val fresh = apps.associateBy { it.key }
-                        Load.Ready((apps + previous.filter { it.key !in fresh }).sortedByDescending { it.latest.publishedAt.orEmpty() })
+                        Load.Ready((apps + previous.filter { it.key !in fresh }).sortedByDescending { it.updatedAt.orEmpty() })
                     }
                     apps.isEmpty() -> Load.Error(err.message ?: "Couldn't load apps.")
                     else -> Load.Ready(apps)
@@ -580,7 +591,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                     // Repo details (stars, description) are cached for hours; releases are what matter.
                     val repo = gate.withPermit { github.repo(key) }
                     val built = buildApp(repo, force)
-                    FollowEntry(key, built, if (built == null) "No APK in this repo's releases." else null)
+                    FollowEntry(key, built, if (built == null) "Couldn't load this repo." else null)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -599,7 +610,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         synchronized(extrasRequested) { if (!extrasRequested.add(key)) return }
         viewModelScope.launch {
             val result = try {
-                loadExtras(storeApp.repo)
+                loadExtras(storeApp.repo, storeApp.hasApk)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -613,12 +624,16 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun loadExtras(repo: GhRepo): AppExtras = coroutineScope {
+    /** For repos without an APK, skips the package-name search and the file-tree API call. */
+    private suspend fun loadExtras(repo: GhRepo, isApp: Boolean = true): AppExtras = coroutineScope {
         val owner = repo.owner.login
         val branch = repo.defaultBranch
         // The app's own launcher icon, read from its source (raw files, no API calls).
         val launcher = async { runCatching { launcherIcons.find(owner, repo.name, branch) }.getOrNull() }
-        val packages = async { runCatching { packageFinder.find(owner, repo.name, branch) }.getOrNull().orEmpty() }
+        val packages = async {
+            if (!isApp) emptyList()
+            else runCatching { packageFinder.find(owner, repo.name, branch) }.getOrNull().orEmpty()
+        }
         // Raw README first (free), then the API (finds READMEs in docs/ or .github/).
         val raw = github.readmeRaw(owner, repo.name, branch)
         val (readmePath, text) = raw ?: gate.withPermit { github.readme(repo.fullName) }?.let { api ->
@@ -631,7 +646,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.Default) { ReadmeParser.parse(it, owner, repo.name, branch, dir) }
         }
         var icon = launcher.await() ?: parsed?.iconUrl
-        if (icon == null) {
+        if (icon == null && isApp) {
             // Look through the whole repo: manifests in other folders, then any icon-like image.
             val tree = runCatching { gate.withPermit { github.tree(repo.fullName, branch) } }.getOrNull()
             if (tree != null) {
@@ -682,7 +697,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                         val repo = github.repo(target)
                         val built = buildApp(repo)
                         if (built == null) {
-                            emit("${repo.fullName} has no APK in its releases.")
+                            emit("Couldn't load ${repo.fullName}.")
                         } else {
                             addFollowed(listOf(built))
                             emit("Added ${built.fallbackName}.")
@@ -693,7 +708,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     val repos = github.userRepos(target).filter { !it.fork && !isSelf(it.fullName) && !isFollowed(it.fullName) }
                     val apps = coroutineScope {
-                        repos.map { r -> async { runCatching { buildApp(r) }.getOrNull() } }.awaitAll().filterNotNull()
+                        // A whole account: only the repos that ship an APK, so it isn't flooded.
+                        repos.map { r -> async { runCatching { buildApp(r) }.getOrNull() } }.awaitAll()
+                            .filterNotNull().filter { it.hasApk }
                     }
                     if (apps.isEmpty()) emit("No new apps with APKs found for $target.")
                     else {
@@ -721,7 +738,10 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     private fun addFollowed(apps: List<StoreApp>) {
         prefs.followed = prefs.followed + apps.map { it.key }
         // Only releases after this point are announced.
-        apps.forEach { if (prefs.notifiedTag(it.key) == null) prefs.setNotifiedTag(it.key, it.latest.tag) }
+        apps.forEach { a ->
+            val tag = a.latest?.tag
+            if (a.hasApk && tag != null && prefs.notifiedTag(a.key) == null) prefs.setNotifiedTag(a.key, tag)
+        }
         if (prefs.notifyUpdates) askForNotifications()
         _following.update { list -> list + apps.map { FollowEntry(it.key, it) } }
         saveSnapshot()
@@ -751,7 +771,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             _search.value = Load.Loading
             _search.value = try {
                 // Bias toward Android projects unless the query already says so.
-                val terms = if (q.contains("android", true) || q.contains(':')) q else "$q android"
+                // With "all repos" on, search everything.
+                val terms = if (_showAllRepos.value || q.contains("android", true) || q.contains(':')) q else "$q android"
                 Load.Ready(github.searchRepos(terms).filterNot { isSelf(it.fullName) })
             } catch (e: CancellationException) {
                 throw e
@@ -779,7 +800,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             _busyRepos.update { it + key }
             try {
                 val built = appByKey(key) ?: buildApp(repo)
-                if (built == null) emit("${repo.fullName} has no APK in its releases.")
+                if (built == null) emit("Couldn't load ${repo.fullName}.")
                 else {
                     addFollowed(listOf(built))
                     emit("Following ${built.fallbackName}.")
@@ -803,7 +824,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             _busyRepos.update { it + key }
             try {
                 val built = buildApp(repo)
-                if (built == null) emit("${repo.fullName} has no APK in its releases.")
+                if (built == null) emit("Couldn't open ${repo.fullName}.")
                 else {
                     synchronized(previews) { previews[key.lowercase()] = built }
                     _tick.update { it + 1 }
@@ -943,14 +964,14 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         if (isHome) {
             (_home.value as? Load.Ready)?.value?.let { apps ->
                 val others = apps.filterNot { it.key.equals(key, true) }
-                _home.value = Load.Ready((others + listOfNotNull(built)).sortedByDescending { it.latest.publishedAt.orEmpty() })
+                _home.value = Load.Ready((others + listOfNotNull(built)).sortedByDescending { it.updatedAt.orEmpty() })
             }
         }
         if (prefs.followed.any { it.equals(key, true) }) {
             _following.update { list ->
                 list.map { e ->
                     if (!e.key.equals(key, true)) e
-                    else FollowEntry(e.key, built ?: e.app, if (built == null) "No APK in this repo's releases." else null)
+                    else FollowEntry(e.key, built ?: e.app, if (built == null && e.app == null) "Couldn't load this repo." else null)
                 }
             }
         }
@@ -997,6 +1018,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             ?: getApplication<Application>().packageName.takeIf { key.equals(SELF_REPO, true) }
 
     fun statusOf(storeApp: StoreApp): InstallStatus {
+        val latest = storeApp.latest
+        if (!storeApp.hasApk || latest == null) return InstallStatus.Unavailable
         val pkg = installedPackage(storeApp) ?: return InstallStatus.NotInstalled
         val info = installer.installed(pkg) ?: return InstallStatus.NotInstalled
         val installedName = info.versionName.orEmpty()
@@ -1007,7 +1030,6 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             return if (Versions.compare(installedName, stable.tag) < 0) InstallStatus.UpdateAvailable
             else InstallStatus.Installed
         }
-        val latest = storeApp.latest
         val expected = if (prefs.packageFor(storeApp.key) == pkg) prefs.versionCodeFor(storeApp.key, latest.tag) else -1
         if (expected > 0) {
             return if (PackageInfoCompat.getLongVersionCode(info) >= expected) InstallStatus.Installed
@@ -1045,6 +1067,10 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         val out = HashMap<String, InstallInfo>()
         for (a in apps) {
             if (a.key in out) continue
+            if (!a.hasApk) {
+                out[a.key] = InstallInfo(InstallStatus.Unavailable, null)
+                continue
+            }
             out[a.key] = runCatching { InstallInfo(statusOf(a), installedIcon(a.key)) }
                 .getOrDefault(InstallInfo(InstallStatus.NotInstalled, null))
         }
@@ -1060,9 +1086,13 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     /** The main GET / OPEN / UPDATE button, or cancel while downloading. */
     fun primaryAction(storeApp: StoreApp) {
         if (_downloads.value[storeApp.key] is DlState.Downloading) return cancelDownload(storeApp.key)
+        val latest = storeApp.latest
+        val apk = storeApp.apk
+        if (latest == null || apk == null) return openUrl(storeApp.repo.htmlUrl)
         when (statusOf(storeApp)) {
             InstallStatus.Installed -> open(storeApp)
-            else -> download(storeApp, storeApp.latest, storeApp.apk)
+            InstallStatus.Unavailable -> openUrl(storeApp.repo.htmlUrl)
+            else -> download(storeApp, latest, apk)
         }
     }
 

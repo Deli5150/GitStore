@@ -101,17 +101,32 @@ data class Snapshot(
     val extras: Map<String, AppExtras> = emptyMap(),
 )
 
-/** A GitHub repository that ships at least one APK in its releases. */
+/**
+ * A GitHub repository in the store. Most ship an APK in their releases; repos without one
+ * (apk == null) can still be listed, followed and viewed, and open on GitHub instead.
+ * latest is the release shown for the app (the newest with an APK, else the newest at all).
+ */
 data class StoreApp(
     val repo: GhRepo,
     val releases: List<GhRelease>,
-    val latest: GhRelease,
-    val apk: GhAsset,
+    val latest: GhRelease?,
+    val apk: GhAsset?,
     val totalDownloads: Int,
 ) {
     val key: String get() = repo.fullName
     val fallbackName: String get() = prettifyName(repo.name)
+    val hasApk: Boolean get() = apk != null
+    /** When this app last changed: its latest release, else the last push. */
+    val updatedAt: String? get() = latest?.publishedAt ?: repo.pushedAt
+    /** Android app (has an APK), desktop app (releases without an APK), or work in progress (no releases). */
+    val kind: RepoKind get() = when {
+        hasApk -> RepoKind.Android
+        releases.isNotEmpty() -> RepoKind.Desktop
+        else -> RepoKind.InProgress
+    }
 }
+
+enum class RepoKind { Android, Desktop, InProgress }
 
 @Serializable
 data class Screenshot(val url: String, val alt: String, val mobile: Boolean)

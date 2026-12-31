@@ -43,6 +43,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -108,6 +110,7 @@ fun SelfUpdateBanner(vm: StoreViewModel) {
     val update by vm.selfUpdate.collectAsState()
     val downloads by vm.downloads.collectAsState()
     val app = update ?: return
+    val latest = app.latest ?: return
     Row(
         Modifier
             .padding(horizontal = 20.dp, vertical = 8.dp)
@@ -120,7 +123,7 @@ fun SelfUpdateBanner(vm: StoreViewModel) {
         Column(Modifier.weight(1f)) {
             Text("GitStore Update", color = c.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "Version ${Fmt.version(app.latest.tag)}${if (app.latest.prerelease) " (beta)" else ""} · ${Fmt.size(app.apk.size)}",
+                "Version ${Fmt.version(latest.tag)}${if (latest.prerelease) " (beta)" else ""} · ${Fmt.size(app.apk?.size ?: 0)}",
                 color = c.secondary, fontSize = 13.sp,
             )
         }
@@ -153,7 +156,7 @@ fun NewsScreen(
             .filterNot { it.key.equals(SELF_REPO, ignoreCase = true) }
             .flatMap { app ->
                 app.releases.filter { it.apks.isNotEmpty() }.take(6)
-                    .map { NewsItem(app, it, it.tag == app.latest.tag) }
+                    .map { NewsItem(app, it, it.tag == app.latest?.tag) }
             }
             .sortedByDescending { it.release.publishedAt.orEmpty() }
             .take(30)
@@ -177,13 +180,14 @@ fun NewsScreen(
                 Load.Loading -> item(key = "loading") { LoadingRow() }
                 is Load.Error -> item(key = "error") { CenterMessage("Can't load news", s.message, "Try Again", vm::refresh) }
                 is Load.Ready -> {
-                    val apps = s.value
+                    // The featured card is always an installable app.
+                    val featured = s.value.firstOrNull { it.hasApk }
                     if (feed.isEmpty()) {
                         item(key = "empty") {
                             CenterMessage("No news yet", "Releases of ${vm.prefs.owner}'s Android apps and the apps you follow will show up here.")
                         }
                     } else {
-                        if (apps.isNotEmpty()) item(key = "featured") { FeaturedCard(apps.first(), vm) { onOpen(apps.first()) } }
+                        if (featured != null) item(key = "featured") { FeaturedCard(featured, vm) { onOpen(featured) } }
                         item(key = "updates-header") { SectionHeader("Latest Updates") }
                         items(feed, key = { "${it.app.key}@${it.release.tag}" }) { item ->
                             NewsCard(item, vm) { onOpen(item.app) }
@@ -205,7 +209,7 @@ private fun NewsCard(item: NewsItem, vm: StoreViewModel, onOpen: () -> Unit) {
     val extras = extrasMap[app.key]
     val name = app.displayName(extras)
     val install = vm.installs.collectAsState().value[app.key]
-    val status = install?.status ?: InstallStatus.NotInstalled
+    val status = app.statusOf(install)
     val installedIcon = install?.icon
 
     Column(
@@ -264,7 +268,7 @@ private fun FeaturedCard(app: StoreApp, vm: StoreViewModel, onOpen: () -> Unit) 
     val name = app.displayName(extras)
     val shot = extras?.screenshots?.let { s -> s.firstOrNull { it.mobile } ?: s.firstOrNull() }
     val install = vm.installs.collectAsState().value[app.key]
-    val status = install?.status ?: InstallStatus.NotInstalled
+    val status = app.statusOf(install)
     val installedIcon = install?.icon
     val (a, b) = tileColors(name)
     val shape = RoundedCornerShape(20.dp)
@@ -298,13 +302,13 @@ private fun FeaturedCard(app: StoreApp, vm: StoreViewModel, onOpen: () -> Unit) 
         )
         Column(Modifier.align(Alignment.TopStart).padding(20.dp)) {
             Text(
-                if (app.latest.prerelease) "NEW BETA" else "NEW RELEASE",
+                if (app.latest?.prerelease == true) "NEW BETA" else "NEW RELEASE",
                 color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(2.dp))
             Text(name, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp, maxLines = 2)
             Text(
-                "Version ${Fmt.version(app.latest.tag)} · ${Fmt.ago(app.latest.publishedAt)}",
+                app.releaseLine().removePrefix("v").let { if (app.hasApk) "Version $it" else it },
                 color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp,
             )
         }
@@ -382,6 +386,7 @@ fun AppsScreen(
     val home by vm.home.collectAsState()
     val following by vm.following.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
+    val showAll by vm.showAllRepos.collectAsState()
 
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -410,27 +415,33 @@ fun AppsScreen(
                     listOf("Delta Apps", "Following"), segment, onSegment,
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
+                if (segment == 0) AllReposToggle(showAll, vm::setShowAllRepos)
             }
             if (segment == 0) {
                 when (val s = home) {
                     Load.Loading -> item(key = "loading") { LoadingRow() }
                     is Load.Error -> item(key = "error") { CenterMessage("Can't load apps", s.message, "Try Again", vm::refresh) }
                     is Load.Ready -> {
-                        val apps = s.value
+                        val apps = if (showAll) s.value else s.value.filter { it.hasApk }
                         if (apps.isEmpty()) {
                             item(key = "empty") {
-                                CenterMessage("No Android apps yet", "None of ${vm.prefs.owner}'s repositories have an APK in their releases.")
+                                if (showAll) CenterMessage("No repositories", "${vm.prefs.owner} has no public repositories yet.")
+                                else CenterMessage(
+                                    "No Android apps yet", "None of ${vm.prefs.owner}'s repositories have an APK in their releases.",
+                                    "Show All Repos",
+                                ) { vm.setShowAllRepos(true) }
                             }
                         } else {
                             item(key = "count") {
+                                val noun = if (showAll) "repo" else "app"
                                 Text(
-                                    "${apps.size} app${if (apps.size == 1) "" else "s"} by ${vm.prefs.owner}",
+                                    "${apps.size} $noun${if (apps.size == 1) "" else "s"} by ${vm.prefs.owner}",
                                     color = c.secondary, fontSize = 13.sp,
                                     modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 2.dp),
                                 )
                             }
                             itemsIndexed(apps, key = { _, a -> a.key }) { i, app ->
-                                AppRow(app, vm, onOpen = { onOpen(app) }, showDivider = i != apps.lastIndex)
+                                AppRow(app, vm, onOpen = { onOpen(app) }, showDivider = i != apps.lastIndex, badge = showAll)
                             }
                         }
                     }
@@ -440,14 +451,14 @@ fun AppsScreen(
                     item(key = "follow-empty") {
                         CenterMessage(
                             "Follow apps from anywhere",
-                            "Search GitHub for Android apps, or paste a repo link, and follow them to see them here.",
+                            "Search GitHub for apps and other repositories, or paste a repo link, and follow them to see them here.",
                             "Search GitHub", onSearch,
                         )
                     }
                 } else {
                     item(key = "follow-spacer") { Spacer(Modifier.height(4.dp)) }
                     itemsIndexed(following, key = { _, e -> "f:" + e.key }) { i, entry ->
-                        FollowRow(entry, vm, i != following.lastIndex, onOpen)
+                        FollowRow(entry, vm, i != following.lastIndex, onOpen, badge = showAll)
                     }
                     item(key = "follow-hint") {
                         Text(
@@ -464,7 +475,7 @@ fun AppsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FollowRow(entry: FollowEntry, vm: StoreViewModel, divider: Boolean, onOpen: (StoreApp) -> Unit) {
+private fun FollowRow(entry: FollowEntry, vm: StoreViewModel, divider: Boolean, onOpen: (StoreApp) -> Unit, badge: Boolean) {
     val c = Store.colors
     val dismiss = rememberSwipeToDismissBoxState(
         confirmValueChange = {
@@ -486,7 +497,7 @@ private fun FollowRow(entry: FollowEntry, vm: StoreViewModel, divider: Boolean, 
         Box(Modifier.background(c.background)) {
             val app = entry.app
             if (app != null) {
-                AppRow(app, vm, onOpen = { onOpen(app) }, showDivider = divider)
+                AppRow(app, vm, onOpen = { onOpen(app) }, showDivider = divider, badge = badge)
             } else {
                 Column {
                     Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -507,6 +518,32 @@ private fun FollowRow(entry: FollowEntry, vm: StoreViewModel, divider: Boolean, 
                 }
             }
         }
+    }
+}
+
+/** Switches the Delta Apps list between Android apps only and every repository. */
+@Composable
+private fun AllReposToggle(showAll: Boolean, onChange: (Boolean) -> Unit) {
+    val c = Store.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!showAll) }
+            .padding(start = 20.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("All Repos", color = c.label, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(
+                if (showAll) "Showing repositories without an APK too" else "Showing Android apps only",
+                color = c.secondary, fontSize = 12.sp,
+            )
+        }
+        Switch(
+            checked = showAll,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF34C759), checkedThumbColor = Color.White),
+        )
     }
 }
 
@@ -591,7 +628,7 @@ fun SearchScreen(
                 item(key = "direct") {
                     ActionRow(
                         title = "Follow $direct",
-                        subtitle = "Add this repository if it has APK releases",
+                        subtitle = "Add this repository to your Following list",
                         busy = followBusy,
                         onClick = { submit() },
                     )
@@ -611,7 +648,8 @@ fun SearchScreen(
             when (val r = results) {
                 null -> item(key = "hint") {
                     Text(
-                        "Search GitHub for Android apps, paste a repository link, or enter owner/repo. " +
+                        "Search GitHub for Android apps (turn on All Repos on the Delta Apps tab to search everything), " +
+                            "paste a repository link, or enter owner/repo. " +
                             "Tap an app to see its store page, or Follow to add it to your Following list.",
                         color = c.secondary, fontSize = 13.sp, lineHeight = 17.sp,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),

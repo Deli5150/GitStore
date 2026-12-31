@@ -128,7 +128,7 @@ fun SettingsScreen(vm: StoreViewModel, contentPadding: PaddingValues) {
                     )
                 }
             }
-            GroupFooter("The Delta Apps tab lists every repo by this user that has an APK in its releases.")
+            GroupFooter("The Delta Apps tab lists every repo by this user that has an APK in its releases. Turn on All Repos there to see the rest too.")
         }
 
         item {

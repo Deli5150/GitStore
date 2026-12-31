@@ -23,6 +23,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("prereleases", true)
         set(value) = sp.edit { putBoolean("prereleases", value) }
 
+    /** The Delta Apps list also shows the owner's repos that have no APK. */
+    var showAllRepos: Boolean
+        get() = sp.getBoolean("show_all_repos", false)
+        set(value) = sp.edit { putBoolean("show_all_repos", value) }
+
     /** Offer GitStore beta builds as updates. */
     /** The first-launch welcome / Google sign-in screen has been completed or skipped. */
     var onboarded: Boolean

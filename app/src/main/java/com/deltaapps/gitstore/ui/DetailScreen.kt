@@ -84,7 +84,7 @@ fun DetailScreen(
     val extras = extrasMap[app.key]
     val name = app.displayName(extras)
     val install = vm.installs.collectAsState().value[app.key]
-    val status = install?.status ?: InstallStatus.NotInstalled
+    val status = app.statusOf(install)
     val installedIcon = install?.icon
     val download = downloads[app.key]
     val isFollowed = remember(following, app.key) { vm.isFollowed(app.key) }
@@ -166,10 +166,20 @@ fun DetailScreen(
                 Hairline(Modifier.padding(horizontal = 20.dp))
             }
 
-            item(key = "whats-new") {
+            // Only full releases here, unless the app has nothing but betas. Repos with no releases skip it.
+            val release = app.releases.firstOrNull { !it.prerelease } ?: app.latest
+            if (!app.hasApk) {
+                item(key = "no-apk") {
+                    Text(
+                        "This repository doesn't have an Android app to install. Tap VIEW to open it on GitHub.",
+                        color = c.secondary, fontSize = 13.sp, lineHeight = 17.sp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                    Hairline(Modifier.padding(horizontal = 20.dp))
+                }
+            }
+            if (release != null) item(key = "whats-new") {
                 SectionHeader("What's New", "Version History", onHistory)
-                // Only full releases here, unless the app has nothing but betas.
-                val release = app.releases.firstOrNull { !it.prerelease } ?: app.latest
                 Column(Modifier.padding(horizontal = 20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Version ${Fmt.version(release.tag)}", color = c.secondary, fontSize = 15.sp)
@@ -249,15 +259,15 @@ fun DetailScreen(
                 SectionHeader("Information")
                 Column(Modifier.padding(horizontal = 20.dp)) {
                     InfoRow("Provider", app.repo.owner.login)
-                    InfoRow("Size", Fmt.size(app.apk.size))
+                    app.apk?.let { InfoRow("Size", Fmt.size(it.size)) }
                     InfoRow("Language", app.repo.language ?: "—")
-                    InfoRow("Version", Fmt.version(app.latest.tag))
-                    InfoRow("Updated", Fmt.date(app.latest.publishedAt))
-                    InfoRow("Downloads", "%,d".format(app.totalDownloads))
+                    app.latest?.let { InfoRow("Version", Fmt.version(it.tag)) }
+                    InfoRow("Updated", Fmt.date(app.updatedAt))
+                    if (app.hasApk) InfoRow("Downloads", "%,d".format(app.totalDownloads))
                     InfoRow("Stars", "%,d".format(app.repo.stars))
                     InfoRow("Open Issues", "%,d".format(app.repo.openIssues))
                     InfoRow("License", app.repo.license?.spdxId?.takeIf { it != "NOASSERTION" } ?: app.repo.license?.name ?: "None")
-                    InfoRow("File", app.apk.name)
+                    app.apk?.let { InfoRow("File", it.name) }
                     if (app.repo.topics.isNotEmpty()) InfoRow("Topics", app.repo.topics.joinToString(", "))
                 }
                 Spacer(Modifier.height(8.dp))
@@ -267,7 +277,9 @@ fun DetailScreen(
                         vm.openUrl(if (url.startsWith("http")) url else "https://$url")
                     }
                 }
-                LinkRow("Release on GitHub", Icons.Filled.NewReleases) { vm.openUrl(app.latest.htmlUrl.ifEmpty { "${app.repo.htmlUrl}/releases" }) }
+                app.latest?.let { latest ->
+                    LinkRow("Release on GitHub", Icons.Filled.NewReleases) { vm.openUrl(latest.htmlUrl.ifEmpty { "${app.repo.htmlUrl}/releases" }) }
+                }
                 LinkRow("Report an Issue", Icons.Filled.BugReport) { vm.openUrl("${app.repo.htmlUrl}/issues") }
             }
         }
@@ -282,14 +294,15 @@ private fun Fade(visible: Boolean, modifier: Modifier = Modifier, content: @Comp
 @Composable
 private fun InfoStrip(app: StoreApp, vm: StoreViewModel) {
     val c = Store.colors
-    val (size, unit) = Fmt.sizeParts(app.apk.size)
+    val apk = app.apk
+    val latest = app.latest
     val value: @Composable (String) -> Unit = { v ->
         Text(
             v, color = c.secondary, fontWeight = FontWeight.Bold,
             fontSize = if (v.length > 7) 15.sp else 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
-    val cells: List<Triple<String, String, @Composable () -> Unit>> = listOf(
+    val cells: List<Triple<String, String, @Composable () -> Unit>> = listOfNotNull(
         Triple("Stars", "Stargazers") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 value(Fmt.compact(app.repo.stars))
@@ -297,7 +310,7 @@ private fun InfoStrip(app: StoreApp, vm: StoreViewModel) {
                 Icon(Icons.Filled.Star, null, tint = c.secondary, modifier = Modifier.size(16.dp))
             }
         },
-        Triple("Downloads", "Total") { value(Fmt.compact(app.totalDownloads)) },
+        if (apk == null) null else Triple("Downloads", "Total") { value(Fmt.compact(app.totalDownloads)) },
         Triple("Developer", app.repo.owner.login) {
             AsyncImage(
                 app.repo.owner.avatarUrl, app.repo.owner.login,
@@ -305,13 +318,13 @@ private fun InfoStrip(app: StoreApp, vm: StoreViewModel) {
                 contentScale = ContentScale.Crop,
             )
         },
-        Triple("Version", if (app.latest.prerelease) "Pre-release" else "Latest") { value(Fmt.version(app.latest.tag)) },
-        Triple("Size", unit) { value(size) },
+        latest?.let { l -> Triple("Version", if (l.prerelease) "Pre-release" else "Latest") { value(Fmt.version(l.tag)) } },
+        apk?.let { a -> Fmt.sizeParts(a.size).let { (size, unit) -> Triple("Size", unit) { value(size) } } },
         Triple("Language", app.repo.language ?: "Unknown") {
             Icon(Icons.Filled.Code, null, tint = c.secondary, modifier = Modifier.size(24.dp))
         },
         Triple("Forks", "Forks") { value(Fmt.compact(app.repo.forks)) },
-        Triple("Updated", "Ago") { value(Fmt.ageShort(app.latest.publishedAt)) },
+        Triple("Updated", "Ago") { value(Fmt.ageShort(app.updatedAt)) },
     )
     LazyRow(contentPadding = PaddingValues(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         itemsIndexed(cells) { i, (caption, footer, content) ->

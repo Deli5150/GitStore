@@ -49,6 +49,11 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.deltaapps.gitstore.data.DlState
 import com.deltaapps.gitstore.data.StoreApp
+import com.deltaapps.gitstore.data.RepoKind
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.Construction
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Android
 
 private val TilePalette = listOf(
     Color(0xFF5AC8FA) to Color(0xFF007AFF),
@@ -157,6 +162,7 @@ fun GetButton(
         InstallStatus.Installed -> "OPEN"
         InstallStatus.UpdateAvailable -> "UPDATE"
         InstallStatus.NotInstalled -> "GET"
+        InstallStatus.Unavailable -> "VIEW"
     }
     val bg = when {
         onDark -> Color.White.copy(alpha = 0.28f)
@@ -284,16 +290,52 @@ fun ExpandableText(
     }
 }
 
+/** GET / OPEN / UPDATE state for a row, before the background check has finished. */
+fun StoreApp.statusOf(install: InstallInfo?): InstallStatus =
+    if (!hasApk) InstallStatus.Unavailable else install?.status ?: InstallStatus.NotInstalled
+
+/** "v1.2 · 3 days ago", or for repos without an APK what kind of repo it is and when it changed. */
+fun StoreApp.releaseLine(): String {
+    val l = latest
+    if (hasApk && l != null) return "v${Fmt.version(l.tag)} · ${Fmt.ago(l.publishedAt)}"
+    val kind = listOfNotNull(repo.language, if (l != null) "v${Fmt.version(l.tag)}" else null)
+        .joinToString(" · ").ifEmpty { "No APK" }
+    return "$kind · Updated ${Fmt.ago(updatedAt)}"
+}
+
+/** Corner badge on an app icon: Android app, desktop app, or work in progress. */
+@Composable
+fun KindBadge(kind: RepoKind, modifier: Modifier = Modifier) {
+    val c = Store.colors
+    val (icon, color, label) = when (kind) {
+        RepoKind.Android -> Triple(Icons.Filled.Android, Color(0xFF3DDC84), "Android app")
+        RepoKind.Desktop -> Triple(Icons.Filled.DesktopWindows, Color(0xFF0A84FF), "Desktop app")
+        RepoKind.InProgress -> Triple(Icons.Filled.Construction, Color(0xFFFF9F0A), "Work in progress")
+    }
+    Box(
+        modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(c.background)
+            .padding(2.dp)
+            .clip(CircleShape)
+            .background(color),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(14.dp))
+    }
+}
+
 /** A row in an app list: icon, name, subtitle and GET button. */
 @Composable
-fun AppRow(app: StoreApp, vm: StoreViewModel, onOpen: () -> Unit, showDivider: Boolean = true) {
+fun AppRow(app: StoreApp, vm: StoreViewModel, onOpen: () -> Unit, showDivider: Boolean = true, badge: Boolean = false) {
     val c = Store.colors
     LaunchedEffect(app.key) { vm.ensureExtras(app) }
     val extrasMap by vm.extras.collectAsState()
     val downloads by vm.downloads.collectAsState()
     val extras = extrasMap[app.key]
     val install = vm.installs.collectAsState().value[app.key]
-    val status = install?.status ?: InstallStatus.NotInstalled
+    val status = app.statusOf(install)
     val installedIcon = install?.icon
     val name = app.displayName(extras)
 
@@ -306,7 +348,10 @@ fun AppRow(app: StoreApp, vm: StoreViewModel, onOpen: () -> Unit, showDivider: B
             Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppIcon(name, extras?.iconUrl, installedIcon, 64.dp, resolved = extras != null)
+            Box {
+                AppIcon(name, extras?.iconUrl, installedIcon, 64.dp, resolved = extras != null)
+                if (badge) KindBadge(app.kind, Modifier.align(Alignment.BottomEnd).offset(5.dp, 5.dp))
+            }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -319,7 +364,7 @@ fun AppRow(app: StoreApp, vm: StoreViewModel, onOpen: () -> Unit, showDivider: B
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "v${Fmt.version(app.latest.tag)} · ${Fmt.ago(app.latest.publishedAt)}",
+                    app.releaseLine(),
                     color = c.secondary.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1,
                 )
             }

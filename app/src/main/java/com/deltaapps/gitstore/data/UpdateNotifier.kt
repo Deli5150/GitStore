@@ -81,8 +81,13 @@ object UpdateNotifier {
         if (!prefs.notifyUpdates) return 0
         val snap = snapshot(context, app)
         // The owner's apps as listed on the Delta Apps tab (GitStore itself is never listed).
-        val ownerApps = snap?.takeIf { it.owner.equals(prefs.owner, true) }?.home.orEmpty().map { it.repo.fullName }
-        val keys = (ownerApps + prefs.followed).filterNot { it.equals(SELF_REPO, true) }.distinctBy { it.lowercase() }
+        fun SavedApp.hasApk() = releases.any { r -> !r.draft && r.apks.isNotEmpty() }
+        val ownerApps = snap?.takeIf { it.owner.equals(prefs.owner, true) }?.home.orEmpty()
+            .filter { it.hasApk() }.map { it.repo.fullName }
+        // Followed repos known to have no APK have nothing to install, so skip them (saves API calls).
+        val noApk = snap?.following.orEmpty().filterNot { it.hasApk() }.map { it.repo.fullName.lowercase() }.toSet()
+        val keys = (ownerApps + prefs.followed.filterNot { it.lowercase() in noApk })
+            .filterNot { it.equals(SELF_REPO, true) }.distinctBy { it.lowercase() }
         val titles = snap?.extras.orEmpty().mapValues { it.value.title }
         var posted = 0
         for (key in keys) {

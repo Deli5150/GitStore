@@ -200,14 +200,21 @@ object StoreBuilder {
         return apks.maxBy(::score)
     }
 
-    fun build(repo: GhRepo, releases: List<GhRelease>, includePrereleases: Boolean): StoreApp? {
+    /**
+     * Builds a store entry. With requireApk, repos without an APK give null; otherwise they
+     * become entries with apk == null.
+     */
+    fun build(repo: GhRepo, releases: List<GhRelease>, includePrereleases: Boolean, requireApk: Boolean = true): StoreApp? {
         val published = releases.filter { !it.draft }.sortedByDescending { it.publishedAt.orEmpty() }
-        val withApk = published.filter { it.apks.isNotEmpty() }
-        if (withApk.isEmpty()) return null
-        val latest = (if (includePrereleases) withApk.first() else withApk.firstOrNull { !it.prerelease })
-            ?: withApk.first()
         val total = published.sumOf { r -> r.apks.sumOf { it.downloads } }
-        return StoreApp(repo, published, latest, pickApk(latest.assets)!!, total)
+        fun pick(list: List<GhRelease>) =
+            (if (includePrereleases) list.firstOrNull() else list.firstOrNull { !it.prerelease }) ?: list.firstOrNull()
+        val withApk = published.filter { it.apks.isNotEmpty() }
+        if (withApk.isEmpty()) {
+            return if (requireApk) null else StoreApp(repo, published, pick(published), null, total)
+        }
+        val latest = pick(withApk)!!
+        return StoreApp(repo, published, latest, pickApk(latest.assets), total)
     }
 }
 
