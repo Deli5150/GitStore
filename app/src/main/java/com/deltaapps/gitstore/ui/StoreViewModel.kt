@@ -56,12 +56,14 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.Base64
@@ -729,6 +731,40 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 emit(e.message ?: "Couldn't add $target.")
                 onDone(false)
+            } finally {
+                _followBusy.value = false
+            }
+        }
+    }
+
+    /** Another app handed over a repository: follow it, unless it's in the store already, and show its page. */
+    fun followAndOpen(link: String) {
+        val target = looksLikeRepo(link) ?: return emit("That isn't a GitHub repository.")
+        if (isSelf(target)) return emit("You're already using GitStore. It updates itself from Settings.")
+        if (isFollowed(target) || isOwnerApp(target)) return requestOpen(target)
+        viewModelScope.launch {
+            _followBusy.value = true
+            try {
+                // GitStore may have only just started, and not know the owner's apps yet.
+                if (target.substringBefore('/').equals(prefs.owner, true)) {
+                    withTimeoutOrNull(5_000) { home.first { it is Load.Ready } }
+                    if (isOwnerApp(target)) return@launch requestOpen(target)
+                }
+                // A renamed repository answers with its new name.
+                val repo = github.repo(target)
+                val key = repo.fullName
+                if (!isFollowed(key) && !isOwnerApp(key)) {
+                    val built = buildApp(repo) ?: return@launch emit("Couldn't load $key.")
+                    addFollowed(listOf(built))
+                    emit("Following ${built.fallbackName}.")
+                }
+                requestOpen(key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NotFoundException) {
+                emit("Couldn't find $target on GitHub.")
+            } catch (e: Exception) {
+                emit(e.message ?: "Couldn't add $target.")
             } finally {
                 _followBusy.value = false
             }

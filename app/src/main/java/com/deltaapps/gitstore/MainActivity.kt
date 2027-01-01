@@ -111,6 +111,13 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(UpdateNotifier.EXTRA_OPEN_APP)
             vm.requestOpen(key)
         }
+        if (intent?.action == ACTION_FOLLOW) {
+            val link = intent.dataString
+            // Handled once, not again when Android recreates the screen.
+            intent.action = Intent.ACTION_MAIN
+            intent.data = null
+            if (link != null) vm.followAndOpen(link)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -181,6 +188,9 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 }
+
+/** Sent by other apps, with the link of a GitHub repository. */
+private const val ACTION_FOLLOW = "com.deltaapps.gitstore.action.FOLLOW"
 
 private sealed interface Route {
     data class Detail(val key: String) : Route

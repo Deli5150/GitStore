@@ -36,6 +36,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Other apps hand over a repository to follow. Not BROWSABLE: a web page can't do this. -->
+            <intent-filter>
+                <action android:name="com.deltaapps.gitstore.action.FOLLOW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="https" android:host="github.com" />
+            </intent-filter>
         </activity>
 
         <service
